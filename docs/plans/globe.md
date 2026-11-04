@@ -6,22 +6,22 @@ Turn a seed into a believable Earth-like planet within a few seconds and show it
 
 ## Acceptance criteria
 
-- AC1 WHEN the app loads, THE SYSTEM SHALL show the whole planet fitting the screen; dragging turns it like a ball, free over the poles, and the wheel zooms between that view and 1.1 planet radii. Check: browser test; Pierre's look.
+- AC1 WHEN the app loads, THE SYSTEM SHALL show the whole planet fitting the screen; dragging turns it like a ball, free over the poles, and the wheel zooms between that view and 1.1 planet radii. Check: browser test (drag and wheel move the view, zoom stops at both limits); Pierre's look.
 - AC2 The same seed and settings give byte-identical planet data. Check: unit test hashing every layer.
 - AC3 WHEN generating at default settings with watching off, THE SYSTEM SHALL finish within 5 s on the dev machine while the globe keeps rendering and responding. Check: benchmark test logging the duration (not asserted in CI); Pierre's look.
 - AC4 WHEN watching is on, THE SYSTEM SHALL show each stage as it runs, in that stage's map mode, for at least 0.5 s, then return to the chosen map mode. Check: unit test on the event sequence; Pierre's look.
-- AC5 WHEN the seed or a setting changes, THE SYSTEM SHALL cancel a running generation, regenerate, and write the seed and changed settings to the URL; loading that URL rebuilds the same planet. Without a seed in the URL, a random one is picked and written. Check: unit test of the URL round trip; Pierre's look.
+- AC5 WHEN the seed or a setting changes, THE SYSTEM SHALL cancel a running generation, regenerate, and write the seed and changed settings to the URL; loading that URL rebuilds the same planet. Without a seed in the URL, a random one is picked and written. Check: unit test of the URL round trip; browser test that mounting the app from the written URL gives the same data hash; Pierre's look.
 - AC6 Ocean coverage lands within 1 percentage point of the setting, 0% and 100% included. Check: unit test over several seeds and coverages.
 - AC7 Colliding continents raise wide mountain belts; ocean diving under a continent raises a coastal range with volcanoes; ocean–ocean convergence raises an island arc; diverging oceanic plates raise a ridge. Check: unit tests on synthetic two-plate set-ups.
 - AC8 Temperature falls with latitude and by about 6.5 °C per km of altitude; a ridge across the wind leaves its windward side wetter than its lee; deserts are more frequent between 15° and 35° latitude than within 10° of the equator. Check: unit tests on synthetic set-ups and generated planets.
 - AC9 Every river segment runs to a lower or equal cell and ends in the ocean or a lake; no undrained pit remains outside lakes; closed lakes in dry climates become salt flats. Check: unit tests.
 - AC10 Across 20 seeds at default settings every starter biome appears, no tropical rainforest has an annual mean below 18 °C, and no ice sheet has one above 0 °C. Check: unit test.
 - AC11 Map modes: biomes (the default look), elevation, plates, temperature and precipitation (June, December, annual), wind, drainage. Each has a legend, and hovering a point shows its latitude, longitude and main layer values. Check: browser test cycling every mode without errors; Pierre's look.
-- AC12 Sun lighting gives a day side, a night side and a soft twilight band; even lighting lights the whole globe; relief stays readable in both. Check: Pierre's look.
+- AC12 Sun lighting gives a day side, a night side and a soft twilight band; even lighting lights the whole globe; relief stays readable in both. Check: browser test (sunlit: the day side is clearly brighter than the night side; even: both sides within a small margin); Pierre's look.
 - AC13 No seam shows along cube-face edges in any map mode. Check: unit test that face border texels equal the neighbouring face's values; Pierre's look.
 - AC14 Out-of-range settings from the URL are clamped; a failed generation shows a message and keeps the previous planet; `?webgl` forces the WebGL2 fallback; without WebGPU or WebGL2 a notice replaces the globe. Check: unit tests; Pierre's look.
 - AC15 No meaning relies on color alone: legends name every color, the hover readout names the biome and values, plate boundary types differ by line style. Check: review.
-- AC16 Lint, build, unit tests and browser tests pass. Check: `npm run lint`, `npm run build`, `npm test`.
+- AC16 Lint, build, unit tests, browser tests on both backends and the coverage threshold pass. Check: `npm run lint`, `npm run build`, `npm test`, `npm run test:coverage`.
 
 ## Design
 
@@ -39,6 +39,11 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 - **Watching**: stages emit intermediate snapshots (plates growing, uplift rising, erosion every few steps, moisture sweeps, rivers appearing, biomes filling in). Each stage shows in its map mode (plates; elevation for relief and erosion; precipitation for climate; drainage for water; biomes) for at least 0.5 s. Watching off applies only the final result.
 - **First look**: the biomes map mode with flat stylized biome colors, gentle relief shading, ocean shaded by depth and river lines. Palettes live in `src/render/palettes.ts`; continuous modes use color-blind-safe ramps that also change in lightness.
 - **Edge cases**: 0% ocean (no moisture source, so deserts are fine) and 100% (no land); no NaN at the poles or where winds flip at the equator; cube-face edges; settings changed mid-generation; worker errors.
+- **Testing**, all in Vitest and run by `npm test`:
+  - Unit tests, the backbone, in the Node environment: grid maths through seeded random sweeps; settings and URL; each stage's rules on small synthetic worlds (two-plate set-ups, a ridge across the wind, a closed basin in a dry climate); whole-pipeline invariants over a fixed list of seeds (determinism, coverage, river, lake and biome rules, sanity bands such as the share of land that is desert or mountain); worker message handling against a fake worker; palettes (continuous ramps monotonic in lightness, a legend label for every color). `npm run test:coverage` fails below 90% of lines in `src/planet`.
+  - Browser tests (Vitest browser mode with Playwright, headless Chromium on the local GPU), run once on WebGPU and once on forced WebGL2: renderer checks on small synthetic planets, read back through a render target with tolerant assertions only (colors of known regions in even lighting, day brighter than night, a map-mode switch changing colors), never exact screenshot comparison; app flows (boot to a ready planet, seed to URL and back to the same data hash, every map mode and lighting without errors or WebGPU validation messages, watching on and off, the real worker end to end).
+  - Reliability rules: the app exposes a readiness signal and the planet's data hash to tests; camera smoothing and watching pace are off in tests; no fixed sleeps; failure screenshots are kept in a gitignored folder for diagnosis. In CI, without a GPU, browser tests run on WebGL2 with software rendering, or are limited to local runs if that proves unreliable.
+  - No separate end-to-end suite: the app-flow browser tests cover those paths in the same runner. Agents never drive the running app by hand; they read failure screenshots. Pierre judges looks, helped by the gallery page (M1.8). `npm run bench` times the pipeline (logged, never asserted).
 - **Dependencies, approved with this plan**: runtime `three` (newest the 7-day release gate allows: 0.186.1 today, 0.187.0 from 6 November), `lil-gui`, `@pierre/ecs` as `file:../Entity-Cornponent-System-Engine`; dev `@types/three` and create-corniflex's Vitest browser mode with Playwright.
 
 ## Checklist
@@ -46,7 +51,8 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 ### M1.1 Scaffold and docs
 
 - [ ] Scaffold here with `npx S:/Dev/Web/Packages/create-corniflex . --overwrite --browser-tests --yes`, install, add the dependencies above; app name ProcPlanet; dev server on port 5181 (ProcUniverse uses 5180).
-- [ ] `AGENTS.md`: commands, layout (above), docs map, invariants (same seed, same planet; `src/planet` never imports the DOM or three.js; renderers read planet data only), engine notes (search `engine-api.md` before writing a helper; engine gaps are reported, not patched), browser rule: agents never drive the running app by hand, Vitest browser tests cover boot, rendering and map modes, Pierre judges looks.
+- [ ] `AGENTS.md`: commands, layout (above), docs map, invariants (same seed, same planet; `src/planet` never imports the DOM or three.js; renderers read planet data only), engine notes (search `engine-api.md` before writing a helper; engine gaps are reported, not patched), the testing rules of the Design's Testing part.
+- [ ] Test set-up: generator tests in the Node environment; browser projects for WebGPU and forced WebGL2; the coverage threshold; a gitignored folder for failure screenshots; a `bench` script.
 - [ ] `docs/decisions.md`: D1 data separate from looks, stylized first (not photo-realism: uncanny valley); D2 one cube-sphere grid for simulation, storage and tiles (not hexagons, irregular points or latitude/longitude); D3 three.js `three/webgpu` (not raw WebGPU, CesiumJS, Babylon.js); D4 generation on the CPU in a worker (GPU compute only where measured too slow); D5 static plates first (time-stepped tectonics later).
 - [ ] `docs/backlog.md`: the concept's ideas without a milestone and its open questions; `README.md`: description and run instructions; delete `docs/research/concept.md` and repoint the other research docs' links to it.
 - Visible after: nothing: tooling and docs only.
@@ -58,7 +64,7 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 - [ ] Face meshes and bordered data textures (test: border texels equal the neighbouring face's), with placeholder map modes "grid" (face tints and a cell checker) and "noise" (3D fBm, land above zero).
 - [ ] Globe camera (AC1), sun and even lighting, stats overlay, hover readout of latitude, longitude, face and cell.
 - [ ] Renderer start-up with WebGPU, WebGL2 fallback, `?webgl` and the no-GPU notice; panel with map mode and lighting.
-- [ ] Browser test: the app boots on a fixed seed, a frame read back through a render target is not uniform, and switching map modes and lighting logs no errors.
+- [ ] Test hooks (readiness signal, data hash) and a render-target read-back helper; browser tests: the app boots on a fixed seed, the frame is not uniform, drag and wheel move the view within the zoom limits, map modes and lighting switch without errors, and sunlit and even lighting meet AC12.
 - Visible after: a sunlit placeholder planet that turns, zooms, switches lighting and names the point under the cursor.
 - Needs you: try rotating, zooming and both lightings (at the end).
 
@@ -91,7 +97,7 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 - [ ] Erosion stage: stream-power erosion with uplift, drainage weighted by the first climate pass, thermal smoothing, Priority-Flood; the final climate pass on the eroded relief.
 - [ ] Drainage mode (flow accumulation on a log scale); watching shows erosion steps.
-- [ ] Measure the whole pipeline at N = 256 and 512, record the times here, and pick the default resolution and step count that meet AC3.
+- [ ] Time the whole pipeline with `npm run bench` at N = 256 and 512, record the times here, and pick the default resolution and step count that meet AC3.
 - [ ] Tests: drainage always descends or ends in a pit flagged as a lake; AC2 still holds; `docs/generation.md` erosion section.
 - Visible after: mountains carved into branching valleys, visibly while watching; the drainage mode.
 - Needs you: nothing.
@@ -108,9 +114,10 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 - [ ] Biome stage with the starter biomes of the research doc: temperature and precipitation, refined by seasonality, altitude, drainage and special ground.
 - [ ] Biomes mode as the default look (stylized palette, relief shading, ocean depth, rivers); legend naming every biome; biome name in the hover readout; palette colors and look knobs in the panel.
+- [ ] Gallery: a dev-only `gallery.html` (never in the build, like ProcUniverse's `lab.html`) showing a grid of small globes for consecutive seeds in a chosen map mode, with the current settings, for judging variety and tuning.
 - [ ] Tests for AC10; `docs/generation.md` biomes section.
-- Visible after: the planet opens on its stylized biome view.
-- Needs you: look at several seeds in every map mode (at the end).
+- Visible after: the planet opens on its stylized biome view; the gallery page shows many seeds side by side.
+- Needs you: look at the gallery and at a few seeds in every map mode (at the end).
 
 ### M1.9 Tuned defaults
 
