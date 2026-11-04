@@ -6,9 +6,11 @@ import type { Lighting, MapMode } from '@/render/globe';
 import { SETTING_RANGES } from '@/planet/settings';
 import { LIGHTINGS, MAP_MODES } from '@/render/globe';
 
-export interface PanelState extends Pick<PlanetSettings, 'oceanCoverage' | 'resolution' | 'seed'> {
+export interface PanelState extends Pick<PlanetSettings, 'continentFragmentation' | 'mountainHeight' | 'oceanCoverage' | 'plateCount' | 'resolution' | 'seed'> {
   lighting: Lighting;
   mapMode: MapMode;
+  /** How many times the land's real height it is drawn with (0 draws a plain sphere). */
+  reliefExaggeration: number;
   showStats: boolean;
   /** Whether each generation stage is shown as it runs. */
   watching: boolean;
@@ -20,6 +22,7 @@ export interface PanelHandlers {
   onMapMode: (mode: MapMode) => void;
   onPaste: () => void;
   onRandomize: () => void;
+  onReliefExaggeration: (factor: number) => void;
   /** A planet setting was edited: regenerate with it. */
   onSetting: (change: Partial<PlanetSettings>) => void;
   onShowStats: (show: boolean) => void;
@@ -39,13 +42,20 @@ export function createPanel(state: PanelState, handlers: PanelHandlers): Panel {
   const gui = new GUI({ title: 'Planet' });
   gui.add(state, 'mapMode', Object.fromEntries(MAP_MODES.map(mode => [mode.label, mode.id]))).name('Map mode').onChange(handlers.onMapMode);
   gui.add(state, 'lighting', Object.fromEntries(LIGHTINGS.map(lighting => [lighting.label, lighting.id]))).name('Lighting').onChange(handlers.onLighting);
+  gui.add(state, 'reliefExaggeration', 0, 50, 1).name('Relief exaggeration').onChange(handlers.onReliefExaggeration);
   gui.add(state, 'showStats').name('Stats').onChange(handlers.onShowStats);
 
   const generation = gui.addFolder('Generation');
   const seedRange = SETTING_RANGES.seed;
+  const plateRange = SETTING_RANGES.plateCount;
+  const fragmentationRange = SETTING_RANGES.continentFragmentation;
+  const mountainRange = SETTING_RANGES.mountainHeight;
   generation.add(state, 'seed').name('Seed').min(seedRange.min).max(seedRange.max).step(1).onFinishChange((seed: number) => handlers.onSetting({ seed }));
   generation.add({ randomize: handlers.onRandomize }, 'randomize').name('Randomize seed');
   generation.add(state, 'oceanCoverage', 0, 100, 1).name('Ocean coverage (%)').onFinishChange((oceanCoverage: number) => handlers.onSetting({ oceanCoverage }));
+  generation.add(state, 'plateCount', plateRange.min, plateRange.max, 1).name('Plates').onFinishChange((plateCount: number) => handlers.onSetting({ plateCount }));
+  generation.add(state, 'continentFragmentation', fragmentationRange.min, fragmentationRange.max, 0.05).name('Continent fragmentation').onFinishChange((continentFragmentation: number) => handlers.onSetting({ continentFragmentation }));
+  generation.add(state, 'mountainHeight', mountainRange.min, mountainRange.max, 0.05).name('Mountain height (x)').onFinishChange((mountainHeight: number) => handlers.onSetting({ mountainHeight }));
   // The current resolution is always listed, so a value from the URL (or a test) shows up as it is.
   const resolutions = [...new Set([...RESOLUTIONS, state.resolution])].sort((a, b) => a - b);
   generation.add(state, 'resolution', resolutions).name('Resolution (cells per face edge)').onChange((resolution: number) => handlers.onSetting({ resolution: Number(resolution) }));

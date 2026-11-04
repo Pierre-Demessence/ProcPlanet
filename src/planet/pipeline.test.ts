@@ -4,7 +4,7 @@ import type { PipelineEvent } from './pipeline';
 import type { PlanetLayers } from './planet-data';
 
 import { generatePlanet, runPipeline, STAGES } from './pipeline';
-import { hashPlanetLayers, LAYER_NAMES, oceanCoverageOf } from './planet-data';
+import { BOUNDARY_COLLISION, BOUNDARY_ISLAND_ARC, BOUNDARY_NONE, BOUNDARY_RIDGE, BOUNDARY_RIFT, BOUNDARY_TRANSFORM, hashPlanetLayers, LAYER_NAMES, oceanCoverageOf, UNASSIGNED_PLATE } from './planet-data';
 
 const SEEDS = [1, 2, 3, 12345, 0xFFFFFFFF];
 
@@ -64,8 +64,8 @@ describe('ocean coverage (AC6)', () => {
     for (const coverage of [0, 50, 100]) {
       for (const metres of generatePlanet(small(9, coverage)).layers.elevation) {
         expect(Number.isFinite(metres)).toBe(true);
-        expect(metres).toBeLessThanOrEqual(6000);
-        expect(metres).toBeGreaterThanOrEqual(-5500);
+        expect(metres).toBeLessThanOrEqual(10_000);
+        expect(metres).toBeGreaterThanOrEqual(-11_000);
       }
     }
   });
@@ -80,7 +80,8 @@ describe('events', () => {
 
   it('run in order: each stage starts, reports snapshots and progress, and the run ends with done', () => {
     const events = collect();
-    expect(events[0]).toMatchObject({ count: STAGES.length, index: 0, stage: 'relief', type: 'stage-start' });
+    expect(events[0]).toMatchObject({ count: STAGES.length, index: 0, stage: 'plates', type: 'stage-start' });
+    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief']);
     expect(events.at(-1)?.type).toBe('done');
     expect(events.filter(event => event.type === 'done')).toHaveLength(1);
     const startAt = events.findIndex(event => event.type === 'stage-start');
@@ -99,10 +100,76 @@ describe('events', () => {
   it('give snapshots that are copies, the last one equal to the final layer', () => {
     const events = collect();
     const done = events.at(-1) as { layers: PlanetLayers; type: 'done' };
-    const snapshots = events.flatMap(event => event.type === 'snapshot' ? [event.layers.elevation!] : []);
+    const snapshots = events.flatMap(event => event.type === 'snapshot' && event.layers.elevation ? [event.layers.elevation] : []);
     expect(snapshots.length).toBeGreaterThan(1);
     expect(snapshots.every(layer => layer.buffer !== done.layers.elevation.buffer)).toBe(true);
     expect(snapshots[0]).not.toEqual(snapshots.at(-1));
     expect(snapshots.at(-1)).toEqual(done.layers.elevation);
+  });
+
+  it('show the plates growing, then the tectonic layers, before the relief begins', () => {
+    const events = collect();
+    const plateSnapshots = events.flatMap(event => event.type === 'snapshot' && event.stage === 'plates' ? [event.layers] : []);
+    expect(plateSnapshots.length).toBeGreaterThan(3);
+    // The first one is blank, the last one complete.
+    expect(plateSnapshots[0]!.plate!.every(id => id === UNASSIGNED_PLATE)).toBe(true);
+    expect(plateSnapshots.at(-1)!.plate!.includes(UNASSIGNED_PLATE)).toBe(false);
+    expect(plateSnapshots.at(-1)!.boundary).toBeDefined();
+    const firstRelief = events.findIndex(event => event.type === 'snapshot' && event.stage === 'relief');
+    const lastPlates = events.findLastIndex(event => event.type === 'snapshot' && event.stage === 'plates');
+    expect(lastPlates).toBeLessThan(firstRelief);
+  });
+
+  it('show the mountains rising in the relief stage', () => {
+    const elevations = collect().flatMap(event => event.type === 'snapshot' && event.layers.elevation ? [event.layers.elevation] : []);
+    expect(elevations.length).toBeGreaterThanOrEqual(4);
+    const peak = (layer: Float32Array): number => layer.reduce((max, value) => Math.max(max, value), -Infinity);
+    expect(peak(elevations.at(-1)!)).toBeGreaterThan(peak(elevations[0]!) + 1000);
+  });
+});
+
+describe('tectonic layers', () => {
+  it('give finite values, at the poles and under extreme settings too', () => {
+    const settingsList = [
+      { continentFragmentation: 0, oceanCoverage: 0, plateCount: 2 },
+      { continentFragmentation: 1, oceanCoverage: 100, plateCount: 40 },
+      { continentFragmentation: 1, mountainHeight: 2, oceanCoverage: 50, plateCount: 40 },
+      { continentFragmentation: 0.5, mountainHeight: 0.25, oceanCoverage: 70, plateCount: 14 },
+    ];
+    for (const settings of settingsList) {
+      const data = generatePlanet({ ...settings, resolution: 32, seed: 3 });
+      for (const name of LAYER_NAMES)
+        expect(data.layers[name].every(Number.isFinite), `${name} for ${JSON.stringify(settings)}`).toBe(true);
+    }
+  });
+
+  it('use every plate asked for and leave no cell unclaimed', () => {
+    for (const plateCount of [2, 14, 40]) {
+      const { plate } = generatePlanet({ plateCount, resolution: 32, seed: 5 }).layers;
+      expect(new Set(plate).size).toBe(plateCount);
+    }
+  });
+
+  it('show most boundary types across the seeds', () => {
+    const seen = new Set<number>();
+    for (const seed of SEEDS) {
+      for (const type of generatePlanet(small(seed)).layers.boundary)
+        seen.add(type);
+    }
+    // Subduction at a coast needs a coast on a boundary, which is rarer than the others.
+    for (const type of [BOUNDARY_NONE, BOUNDARY_COLLISION, BOUNDARY_ISLAND_ARC, BOUNDARY_RIDGE, BOUNDARY_RIFT, BOUNDARY_TRANSFORM])
+      expect(seen.has(type), `type ${type}`).toBe(true);
+  });
+
+  it('keep land mostly low, with a thin share of high mountains (sanity band)', () => {
+    for (const seed of SEEDS) {
+      const { elevation } = generatePlanet({ resolution: 64, seed }).layers;
+      const land = elevation.filter(metres => metres >= 0);
+      const high = land.filter(metres => metres > 3000).length / land.length;
+      const mid = land.filter(metres => metres > 1000).length / land.length;
+      expect(high, `seed ${seed}`).toBeLessThan(0.2);
+      expect(mid, `seed ${seed}`).toBeGreaterThan(0.03);
+      expect(mid, `seed ${seed}`).toBeLessThan(0.6);
+    }
   });
 });

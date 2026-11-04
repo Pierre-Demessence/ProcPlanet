@@ -4,7 +4,7 @@ import type { LayerName, PlanetData } from '../planet-data';
 import type { PlanetSettings } from '../settings';
 
 /** The stages in the order they run. Later items add to this list. */
-export type StageName = 'relief';
+export type StageName = 'plates' | 'relief';
 
 export interface StageContext {
   /** This stage's own random stream, seeded by hashing the planet seed with the stage name. */

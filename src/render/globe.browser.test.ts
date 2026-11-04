@@ -124,3 +124,116 @@ describe('globe renderer', () => {
     expect(worst).toBeLessThan(3);
   });
 });
+
+describe('plates mode', () => {
+  /** A world split in two plates by the plane x = 0, with the given crust and a boundary line along the split. */
+  function splitWorld(options: { boundary: number; crust: number }): void {
+    const plate = new Uint8Array(grid.cellCount);
+    const crust = new Uint8Array(grid.cellCount).fill(options.crust);
+    const boundary = new Uint8Array(grid.cellCount);
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      const { x } = grid.cellDirection(cell);
+      plate[cell] = x > 0 ? 0 : 1;
+      if (Math.abs(x) < 0.04)
+        boundary[cell] = options.boundary;
+    }
+    globe.setLayers({ boundary, crust, elevation: new Float32Array(grid.cellCount).fill(-1000), plate });
+    globe.setMapMode('plates');
+    globe.setLighting('even');
+  }
+
+  const centre = (frame: Awaited<ReturnType<typeof readFrame>>, col: number, row: number): number[] => {
+    const at = (row * frame.width + col) * 4;
+    return [frame.pixels[at]!, frame.pixels[at + 1]!, frame.pixels[at + 2]!];
+  };
+
+  it('gives each plate a tint of its own and shows continental crust brighter than oceanic', async () => {
+    splitWorld({ boundary: 0, crust: 1 });
+    const east = centre(await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), SIZE), SIZE / 2, SIZE / 2);
+    const west = centre(await readFrame(handle.renderer, globe.scene, cameraFrom(-1, 0, 0), SIZE), SIZE / 2, SIZE / 2);
+    expect(Math.hypot(...east.map((value, k) => value - west[k]!))).toBeGreaterThan(30);
+
+    splitWorld({ boundary: 0, crust: 0 });
+    const oceanic = centre(await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), SIZE), SIZE / 2, SIZE / 2);
+    const sum = (rgb: number[]): number => rgb[0]! + rgb[1]! + rgb[2]!;
+    expect(sum(east)).toBeGreaterThan(sum(oceanic) * 1.1);
+  });
+
+  it('draws boundary lines in a style per type: solid is unbroken, dashes are broken', async () => {
+    const size = 256;
+    const darkShare = async (type: number): Promise<number> => {
+      splitWorld({ boundary: type, crust: 1 });
+      // Seen from +Z the split is the vertical line through the middle.
+      const frame = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), size);
+      let dark = 0;
+      let rows = 0;
+      for (let row = size / 2 - 50; row < size / 2 + 50; row++) {
+        const line = meanLuminance(frame, size / 2, row, 1, 1);
+        // The plates on either side have tints of their own; the line is dark against both.
+        const beside = Math.min(meanLuminance(frame, size / 2 - 14, row, 1, 1), meanLuminance(frame, size / 2 + 14, row, 1, 1));
+        rows++;
+        if (line < beside * 0.5)
+          dark++;
+      }
+      return dark / rows;
+    };
+    const solid = await darkShare(1);
+    const dashed = await darkShare(2);
+    expect(solid).toBeGreaterThan(0.9);
+    expect(dashed).toBeGreaterThan(0.3);
+    expect(dashed).toBeLessThan(0.85);
+  });
+
+  it('shows motion arrows in plates mode only', async () => {
+    const size = 256;
+    splitWorld({ boundary: 0, crust: 1 });
+    const speed = new Float32Array(grid.cellCount).fill(6);
+    globe.setLayers({ velocityEast: speed, velocityNorth: new Float32Array(grid.cellCount) });
+    const withArrows = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    globe.setLayers({ velocityEast: new Float32Array(grid.cellCount), velocityNorth: new Float32Array(grid.cellCount) });
+    const without = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    let differing = 0;
+    for (let k = 0; k < withArrows.pixels.length; k++) {
+      if (Math.abs(withArrows.pixels[k]! - without.pixels[k]!) > 30)
+        differing++;
+    }
+    expect(differing).toBeGreaterThan(20);
+
+    globe.setLayers({ velocityEast: speed });
+    globe.setMapMode('elevation');
+    const elevation = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    globe.setMapMode('plates');
+    expect(elevation.pixels).not.toEqual(withArrows.pixels);
+  });
+});
+
+describe('relief exaggeration', () => {
+  it('lifts the land off the sphere, so the outline grows, and not the sea', async () => {
+    const size = 128;
+    const elevation = new Float32Array(grid.cellCount);
+    for (let cell = 0; cell < grid.cellCount; cell++)
+      elevation[cell] = grid.cellDirection(cell).x > 0.5 ? 6000 : -2000;
+    globe.setLayers({ elevation });
+    globe.setMapMode('elevation');
+    globe.setLighting('even');
+    globe.setReliefExaggeration(0);
+    // Seen from +Y the raised cap sits on the right-hand edge of the disc.
+    const flat = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 1, 0), size);
+    globe.setReliefExaggeration(50);
+    const lifted = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 1, 0), size);
+    globe.setReliefExaggeration(0);
+    const filled = (frame: typeof flat, from: number, to: number): number => {
+      let count = 0;
+      for (let row = 0; row < size; row++) {
+        for (let col = from; col < to; col++) {
+          if (meanLuminance(frame, col, row, 1, 1) > 12)
+            count++;
+        }
+      }
+      return count;
+    };
+    // Planet pixels on the cap's side of the picture grow; those on the sea's side do not.
+    expect(filled(lifted, size / 2, size)).toBeGreaterThan(filled(flat, size / 2, size));
+    expect(filled(lifted, 0, size / 2)).toBe(filled(flat, 0, size / 2));
+  });
+});

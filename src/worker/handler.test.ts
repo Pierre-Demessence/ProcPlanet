@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PipelineEvent } from '@/planet/pipeline';
 
+import { LAYER_NAMES } from '@/planet/planet-data';
 import { DEFAULT_SETTINGS } from '@/planet/settings';
 
 import type { WorkerHost } from './handler';
@@ -39,7 +40,7 @@ describe('handleRequest', () => {
     handleRequest(request, host);
     const last = posted.at(-1)!;
     expect(last.response.type).toBe('done');
-    expect(last.transfer).toHaveLength(1);
+    expect(last.transfer).toHaveLength(LAYER_NAMES.length);
     expect(posted[0]!.response.type).toBe('stage-start');
   });
 

@@ -71,6 +71,14 @@ function controlSelect(label: string): HTMLSelectElement {
   return control(label).querySelector('select')!;
 }
 
+/** Picks the option of a panel select whose text starts with the given words, as a user would. */
+function choose(select: HTMLSelectElement, text: string): void {
+  const index = [...select.options].findIndex(option => option.text.startsWith(text));
+  expect(index).toBeGreaterThanOrEqual(0);
+  select.selectedIndex = index;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 /** A worker that answers its request with an error message. */
 class ErrorReplyWorker extends FakeWorker {
   override postMessage(message: Parameters<FakeWorker['postMessage']>[0]): void {
@@ -147,12 +155,10 @@ describe('globe viewer', () => {
   it('changes the map mode and lighting from the control panel', async () => {
     const mounted = await mount(1, false, true);
     const before = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
-    controlSelect('Map mode').value = 'grid';
-    controlSelect('Map mode').dispatchEvent(new Event('change', { bubbles: true }));
+    choose(controlSelect('Map mode'), 'Grid');
     const after = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
     expect(after.pixels).not.toEqual(before.pixels);
-    controlSelect('Lighting').value = 'even';
-    controlSelect('Lighting').dispatchEvent(new Event('change', { bubbles: true }));
+    choose(controlSelect('Lighting'), 'Even');
     const even = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
     expect(even.pixels).not.toEqual(after.pixels);
     expect(errors).toEqual([]);
@@ -218,6 +224,38 @@ describe('globe viewer', () => {
     mounted.canvas.dispatchEvent(pointer('pointermove', rect.left + 2, rect.top + 2));
     mounted.renderFrame();
     expect(mounted.readoutText()).toContain('Hover');
+  });
+
+  it('adds elevation, plate, crust and boundary to the hover readout, in words (AC11, AC15)', async () => {
+    const mounted = await mount();
+    const rect = mounted.canvas.getBoundingClientRect();
+    mounted.canvas.dispatchEvent(pointer('pointermove', rect.left + 400, rect.top + 300));
+    mounted.renderFrame();
+    expect(mounted.readoutText()).toMatch(/(Elevation|Depth) \d+ m · Plate \d+ · (Continental|Oceanic) crust/);
+  });
+
+  it('shows the legend of the map mode on screen, naming every colour and line (AC11, AC15)', async () => {
+    const mounted = await mount();
+    const legend = container.querySelector('[data-testid="legend"]')!;
+    expect(legend.textContent).toContain('Elevation');
+    expect(legend.textContent).toMatch(/Deep ocean/);
+    mounted.setMapMode('plates');
+    expect(legend.textContent).toContain('Plates');
+    expect(legend.textContent).toMatch(/Continents colliding/);
+    // Boundary types show a sample of their line style, not only a colour.
+    expect(legend.querySelectorAll('svg line[stroke-dasharray]').length).toBeGreaterThanOrEqual(4);
+    expect(legend.querySelectorAll('.hud-legend-row').length).toBeGreaterThan(6);
+    expect(errors).toEqual([]);
+  });
+
+  it('regenerates with the plate, fragmentation and mountain settings (AC7)', async () => {
+    const mounted = await mount();
+    const change = { continentFragmentation: 1, mountainHeight: 2, plateCount: 5 };
+    mounted.applySettings(change);
+    await mounted.whenIdle();
+    expect(mounted.dataHash).toBe(expectedHash({ ...change, seed: 1 }));
+    expect(new URLSearchParams(url.search()).get('plates')).toBe('5');
+    expect(errors).toEqual([]);
   });
 
   it('switches every map mode and lighting without errors', async () => {
@@ -302,7 +340,7 @@ describe('generation', () => {
     const modes = spyOnMapModes(mounted);
     mounted.applySettings({ seed: 2 });
     await mounted.whenIdle();
-    expect(modes).toEqual(['elevation', 'grid']);
+    expect(modes).toEqual(['plates', 'elevation', 'grid']);
   });
 
   it('applies only the final result when watching is off (AC4)', async () => {

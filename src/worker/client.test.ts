@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PipelineEvent } from '@/planet/pipeline';
+import type { PlanetLayers } from '@/planet/planet-data';
 
 import { DEFAULT_SETTINGS } from '@/planet/settings';
 import { FakeWorker } from '@/test/fake-worker';
@@ -26,7 +27,7 @@ function setup(): { client: GenerationClient; errors: string[]; events: Pipeline
 }
 
 const progress: PipelineEvent = { fraction: 0.5, stage: 'relief', type: 'progress' };
-const done: PipelineEvent = { layers: { elevation: new Float32Array(1) }, type: 'done' };
+const done: PipelineEvent = { layers: { elevation: new Float32Array(1) } as PlanetLayers, type: 'done' };
 
 describe('generationClient', () => {
   it('sends the settings to a new worker and forwards its events', () => {

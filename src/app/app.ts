@@ -17,6 +17,7 @@ import { hashPlanetLayers } from '@/planet/planet-data';
 import { normalizeSettings, searchHasSeed, settingsEqual, settingsFromJson, settingsFromSearch, settingsToJson } from '@/planet/settings';
 import { chooseBackend, detectSupport } from '@/render/backend';
 import { Globe } from '@/render/globe';
+import { legendFor } from '@/render/palettes';
 import { createRenderer } from '@/render/renderer';
 import { GenerationClient } from '@/worker/client';
 import { createGenerationWorker } from '@/worker/create-worker';
@@ -131,14 +132,20 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   const stats = new FrameStats();
   const state = {
     lighting: 'sun' as Lighting,
+    continentFragmentation: settings.continentFragmentation,
     mapMode: 'elevation' as MapMode,
+    mountainHeight: settings.mountainHeight,
     oceanCoverage: settings.oceanCoverage,
+    plateCount: settings.plateCount,
+    reliefExaggeration: 0,
     resolution: settings.resolution,
     seed: settings.seed,
     showStats: true,
     watching: options.watching ?? true,
   };
   let pointer: { x: number; y: number } | null = null;
+  /** The layers on screen, for the hover readout; they fill in as the stages of a watched run arrive. */
+  let shown: Partial<PlanetLayers> = {};
 
   const applyBackground = (): void => {
     globe.setBackground(getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim() || '#000000');
@@ -147,9 +154,14 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
   colorScheme.addEventListener('change', applyBackground);
 
+  // Every change of what the globe shows goes through here, so the legend always matches it.
+  const showMode = (mode: MapMode): void => {
+    globe.setMapMode(mode);
+    hud.setLegend(legendFor(mode));
+  };
   const setMapMode = (mode: MapMode): void => {
     state.mapMode = mode;
-    globe.setMapMode(mode);
+    showMode(mode);
   };
   const setLighting = (lighting: Lighting): void => {
     state.lighting = lighting;
@@ -160,7 +172,10 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
 
   let panel: Panel | null = null;
   const syncPanel = (): void => {
+    state.continentFragmentation = settings.continentFragmentation;
+    state.mountainHeight = settings.mountainHeight;
     state.oceanCoverage = settings.oceanCoverage;
+    state.plateCount = settings.plateCount;
     state.resolution = settings.resolution;
     state.seed = settings.seed;
     panel?.refresh();
@@ -179,7 +194,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
 
   const updateReadout = (): void => {
     const surface = pointer ? camera.pick(pointer.x, pointer.y) : null;
-    hud.readout.textContent = surface ? formatReadout(grid, readoutAt(grid, surface)) : READOUT_HINT;
+    hud.readout.textContent = surface ? formatReadout(grid, readoutAt(grid, surface, shown)) : READOUT_HINT;
   };
 
   const syncThreeCamera = (): void => {
@@ -258,9 +273,10 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     if (grid.resolution !== resolution) {
       grid = new CubeSphereGrid(resolution);
       globe.setGrid(grid);
+      shown = {};
     }
-    if (layers.elevation)
-      globe.setElevation(layers.elevation);
+    shown = { ...shown, ...layers };
+    globe.setLayers(layers);
     globe.setVisible(true);
   };
 
@@ -276,7 +292,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
 
   const finish = (planet: PlanetSettings, layers: PlanetLayers): void => {
     display(planet.resolution, layers);
-    globe.setMapMode(state.mapMode);
+    showMode(state.mapMode);
     committed = { hash: hashPlanetLayers(layers), layers, settings: planet };
     container.dataset.hash = committed.hash;
     container.dataset.ready = 'true';
@@ -291,7 +307,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
       // Keep the previous planet, and show its settings again.
       settings = committed.settings;
       display(settings.resolution, committed.layers);
-      globe.setMapMode(state.mapMode);
+      showMode(state.mapMode);
       if (url)
         writeSettings(url, settings);
       syncPanel();
@@ -311,7 +327,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
 
     const perform = (action: WatchAction): void => {
       if (action.type === 'show-stage')
-        globe.setMapMode(STAGE_MAP_MODES[action.stage]);
+        showMode(STAGE_MAP_MODES[action.stage]);
       else if (action.type === 'apply')
         display(next.resolution, action.layers);
       else
@@ -379,6 +395,10 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
       onLighting: setLighting,
       onMapMode: setMapMode,
       onPaste: () => void pasteSettings(),
+      onReliefExaggeration: (factor) => {
+        state.reliefExaggeration = factor;
+        globe.setReliefExaggeration(factor);
+      },
       onRandomize: () => applySettings({ seed: randomSeed() }),
       onSetting: applySettings,
       onShowStats: (show) => {

@@ -8,7 +8,7 @@ import { STAGE_MIN_MS, WatchDirector } from './watch';
 
 type Stage = 'a' | 'b' | 'c';
 
-const finalLayers: PlanetLayers = { elevation: new Float32Array([9]) };
+const finalLayers = { elevation: new Float32Array([9]) } as PlanetLayers;
 
 function start(stage: Stage): WatchEvent<Stage> {
   return { stage, type: 'stage-start' };

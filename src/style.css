@@ -139,3 +139,41 @@ body {
   background: var(--color-bg);
   color: var(--color-text);
 }
+
+.hud-legend {
+  position: absolute;
+  bottom: 0.5rem;
+  right: 0.5rem;
+  max-width: 22rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--color-bg) 80%, transparent);
+  color: var(--color-text);
+}
+
+.hud-legend:empty {
+  display: none;
+}
+
+.hud-legend-title {
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.hud-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  line-height: 1.5;
+}
+
+.hud-legend-swatch {
+  flex: none;
+  width: 1.25rem;
+  height: 0.8rem;
+  border: 1px solid var(--color-muted);
+}
+
+.hud-legend-row svg {
+  flex: none;
+}

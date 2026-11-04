@@ -1,6 +1,6 @@
 # M1 Globe
 
-Status: M1.3 done and committed; next open item M1.4 Plates and relief.
+Status: M1.4 done and committed; next open item M1.5 Climate.
 
 ## Goal
 
@@ -95,12 +95,19 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 ### M1.4 Plates and relief
 
-- [ ] Plates stage: flood-fill growth, rigid rotations, continental crust regions, boundary classification, uplift profiles, hotspot chains, old belts, crust age.
-- [ ] Relief stage: ocean floor by crust age, shelves and slopes, interiors, ridged and domain-warped noise scaled by tectonic activity, sea level by percentile; relief exaggeration slider.
-- [ ] Plates mode (plate tints, boundary lines styled per type, motion arrows) and elevation mode, with legends; settings for plate count, continent fragmentation, mountain height and ocean coverage.
-- [ ] Tests for AC6 and AC7; `docs/generation.md` gains its plates and relief sections.
+- [x] Plates stage: flood-fill growth, rigid rotations, continental crust regions, boundary classification, uplift profiles, hotspot chains, old belts, crust age.
+- [x] Relief stage: ocean floor by crust age, shelves and slopes, interiors, ridged and domain-warped noise scaled by tectonic activity, sea level by percentile; relief exaggeration slider.
+- [x] Plates mode (plate tints, boundary lines styled per type, motion arrows) and elevation mode, with legends; settings for plate count, continent fragmentation, mountain height and ocean coverage.
+- [x] Tests for AC6 and AC7; `docs/generation.md` gains its plates and relief sections.
 - Visible after: continents with mountain belts along collisions, island arcs and ocean ridges; watching shows plates growing and mountains rising.
 - Needs you: look at a few seeds in the plates and elevation modes (at the end).
+- Decided during the run: the plate motion arrows are flat triangles in the scene (`src/render/plate-arrows.ts`), one per plate at the plate's cell nearest its centre, built from two per-cell layers `velocityEast` and `velocityNorth` (cm/yr); a pale wider copy sits under a dark one so they read on every tint. Why: pipeline events carry per-cell layers only, and the arrows need nothing else. Alternative: plate poles in `PlanetData` beside the layers, or arrows drawn in the shader. Change: `plate-arrows.ts` and `ARROW_LAYERS` in `globe.ts`.
+- Decided during the run: boundary line styles are dash patterns (on and off lengths in degrees along the line) defined once in `src/render/palettes.ts`; the plates shader chops the one-to-two-cell-wide boundary lines by `(s + t) * 90` degrees on the face, and the legend draws the same pattern as an SVG sample, so a style is told by its pattern and not by colour. Why: AC15. Alternative: colour-coded lines with labels only. Change: `BOUNDARY_STYLES`.
+- Decided during the run: relief exaggeration is a panel slider (0 to 50, default 0, so the planet is a plain sphere) that lifts land radially by vertex displacement in the elevation mode only, sampling the elevation texture in the vertex stage; sea floor stays flat and the plates and grid modes ignore it. Why: arrows and boundary lines sit on the sphere, and a flat default keeps picking exact. Alternative: default on, or also in the other modes. Change: `displacedPosition` in `globe.ts`, the `reliefExaggeration` state in `app.ts`.
+- Decided during the run: elevation is the raw height in metres (ocean floor by crust age, shelf and slope from the distance to the continental crust edge, interior noise, uplift, ridged noise) minus a sea level found by area-weighted percentile, then limited by a strictly increasing soft curve (about 9 km up, 11 km down) so the coverage stays exact at 0% and 100%. Why: the coverage setting then decides sea level alone and the structure keeps its metres. Alternative: remap land and ocean separately as the provisional relief did. Change: `reliefStage` and `limitElevation` in `stages/relief.ts`.
+- Decided during the run: continental crust covers the land share plus 6% (the submerged shelves) and is placed independently of the plates, as the research recipe says; all strengths (uplift profiles, noise amplitudes, speeds) are first-pass numbers for M1.9 to tune, and the subduction-coast rarity this causes is B12. Alternative: crust biased towards convergent boundaries. Change: `continentalShare` in `stages/plates.ts`, `boundaryProfile` in `stages/tectonics.ts`.
+- Decided during the run: `PlanetLayers` now holds ten layers (elevation, plate, crust, boundary, boundaryDistance, uplift, volcanism, crustAge, velocityEast, velocityNorth) and the `done` event and the data hash carry all of them, so AC2 covers every one; the first plates snapshot is a blank slate (unclaimed plates, no boundaries) so nothing of the earlier planet shows through while watching. Why: later stages need them all in the worker, and the page keeps them for the readout and tests. Alternative: send only the layers the page draws. Change: `LAYER_NAMES` in `planet-data.ts`.
+- Decided during the run: the control panel's plate count, continent fragmentation and mountain height regenerate when the slider is released (`onFinishChange`), like ocean coverage; the hover readout adds elevation or depth in metres, plate number, crust and boundary type by name, for the layers on screen. The M1.2 map-mode and lighting panel test set a select's `value` to an id that matches no option (the options carry the labels), so it passed by accident; it now picks the option by its text. Timing at default settings: the whole pipeline takes 1.5 s at N=256 (plates 0.9 s, relief 0.6 s) and 6.2 s at N=512; M1.6 re-times and picks the default.
 
 ### M1.5 Climate
 

@@ -3,23 +3,38 @@
 
 import type { Node } from 'three/webgpu';
 
-import { attribute, color, dot, float, Fn, mix, normalize, positionLocal, select, smoothstep, texture, uniform, uv, vec2 } from 'three/tsl';
-import { BufferAttribute, BufferGeometry, Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, Mesh, MeshBasicNodeMaterial, RedFormat, Scene, Vector3 } from 'three/webgpu';
+import { attribute, color, dot, float, Fn, mix, normalize, positionGeometry, positionLocal, select, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { BufferAttribute, BufferGeometry, Color, DataTexture, DataUtils, DoubleSide, HalfFloatType, LinearFilter, Mesh, MeshBasicNodeMaterial, NearestFilter, RedFormat, RGBAFormat, Scene, UnsignedByteType, Vector3 } from 'three/webgpu';
 
 import type { CubeSphereGrid } from '@/planet/grid';
+import type { PlanetLayers } from '@/planet/planet-data';
 
 import { EARTH_RADIUS_M } from '@/planet/constants';
 import { FACE_COUNT } from '@/planet/grid';
+import { UNASSIGNED_PLATE } from '@/planet/planet-data';
 
 import { buildBorderedFace } from './face-border';
 import { buildFaceMesh } from './face-mesh';
+import {
+  ARROW_COLOR,
+  ARROW_OUTLINE_COLOR,
+  BOUNDARY_LINE_COLOR,
+  BOUNDARY_STYLES,
+  dashPeriod,
+  ELEVATION_PALETTE,
+  FACE_TINTS,
+  OCEANIC_CRUST_SHADE,
+  UNASSIGNED_TINT,
+} from './palettes';
+import { buildPlateArrows } from './plate-arrows';
 
-export type MapMode = 'grid' | 'elevation';
+export type MapMode = 'elevation' | 'grid' | 'plates';
 export type Lighting = 'even' | 'sun';
 
 export const MAP_MODES: readonly { id: MapMode; label: string }[] = [
   { id: 'grid', label: 'Grid (faces and cells)' },
   { id: 'elevation', label: 'Elevation' },
+  { id: 'plates', label: 'Plates' },
 ];
 
 export const LIGHTINGS: readonly { id: Lighting; label: string }[] = [
@@ -27,23 +42,21 @@ export const LIGHTINGS: readonly { id: Lighting; label: string }[] = [
   { id: 'even', label: 'Even' },
 ];
 
-/** One tint per face, paired with the face name in the hover readout (colour never carries meaning alone). */
-const FACE_TINTS = [0xD9534F, 0xE08A3C, 0xD8C13B, 0x4FAF5E, 0x3C8FD9, 0x9060C8];
-
-const PALETTE = {
-  deepOcean: 0x16365F,
-  highland: 0x8A7050,
-  lowland: 0x5C9A4E,
-  shallowOcean: 0x3F8FC4,
-  snow: 0xF2F4F6,
-};
-
 /** Light left on the night side, as a share of full daylight. */
 const NIGHT_AMBIENT = 0.12;
 /** Brightness of flat ground under even lighting. */
 const EVEN_BASE = 0.9;
 
-const MODE_IDS: Record<MapMode, number> = { elevation: 1, grid: 0 };
+const MODE_IDS: Record<MapMode, number> = { elevation: 1, grid: 0, plates: 2 };
+
+/** Arrows are drawn as a wide light outline under a darker copy, just above the surface. */
+const ARROW_LAYERS = [
+  { color: ARROW_OUTLINE_COLOR, lift: 0.0015, widthScale: 2.2 },
+  { color: ARROW_COLOR, lift: 0.003, widthScale: 1 },
+] as const;
+
+/** The grey of unclaimed cells, in the renderer's linear working space. */
+const UNASSIGNED_LINEAR = new Color(UNASSIGNED_TINT);
 
 /** Segments per face edge of the face meshes; smooth enough that the silhouette shows no corners. */
 const MESH_SEGMENTS = 64;
@@ -51,6 +64,7 @@ const MESH_SEGMENTS = 64;
 function createSharedUniforms(sun: Vector3, evenLight: Vector3) {
   return {
     evenLight: uniform(evenLight),
+    exaggeration: uniform(0),
     mode: uniform(MODE_IDS.elevation),
     relief: uniform(10),
     sun: uniform(sun),
@@ -62,14 +76,21 @@ type SharedUniforms = ReturnType<typeof createSharedUniforms>;
 
 export class Globe {
   readonly scene = new Scene();
+  private readonly arrowMeshes: Mesh[] = [];
   private readonly background = new Color();
-  private grid: CubeSphereGrid;
+  private boundary: Uint8Array | null = null;
+  private crust: Uint8Array | null = null;
   private readonly evenLight = new Vector3(0, 1, 0);
+  private grid: CubeSphereGrid;
   private readonly materials: MeshBasicNodeMaterial[] = [];
   private readonly meshes: Mesh[] = [];
+  private plate: Uint8Array | null = null;
   private readonly shared: SharedUniforms;
   private readonly sun = new Vector3(1, 0.35, 0.6).normalize();
+  private readonly tectonicTextures: DataTexture[] = [];
   private readonly textures: DataTexture[] = [];
+  private velocityEast: Float32Array | null = null;
+  private velocityNorth: Float32Array | null = null;
 
   constructor(grid: CubeSphereGrid) {
     this.grid = grid;
@@ -81,11 +102,24 @@ export class Globe {
       this.scene.add(mesh);
     }
     this.buildFaceMaterials();
+    for (const layer of ARROW_LAYERS) {
+      const material = new MeshBasicNodeMaterial({ side: DoubleSide });
+      material.colorNode = color(layer.color);
+      const mesh = new Mesh(emptyArrowGeometry(), material);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.arrowMeshes.push(mesh);
+      this.scene.add(mesh);
+    }
   }
 
   dispose(): void {
     for (const mesh of this.meshes)
       mesh.geometry.dispose();
+    for (const mesh of this.arrowMeshes) {
+      mesh.geometry.dispose();
+      (mesh.material as MeshBasicNodeMaterial).dispose();
+    }
     this.disposeFaceMaterials();
   }
 
@@ -94,6 +128,11 @@ export class Globe {
     if (grid.resolution === this.grid.resolution)
       return;
     this.grid = grid;
+    this.plate = this.crust = this.boundary = this.velocityEast = this.velocityNorth = null;
+    for (const mesh of this.arrowMeshes) {
+      mesh.geometry.dispose();
+      mesh.geometry = emptyArrowGeometry();
+    }
     this.disposeFaceMaterials();
     this.buildFaceMaterials();
   }
@@ -102,6 +141,26 @@ export class Globe {
   setVisible(visible: boolean): void {
     for (const mesh of this.meshes)
       mesh.visible = visible;
+  }
+
+  /**
+   * Uploads whichever of the layers the globe draws are given: elevation, the plate, crust and
+   * boundary layers, and the velocities behind the motion arrows. Layers left out keep what they had.
+   */
+  setLayers(layers: Partial<PlanetLayers>): void {
+    if (layers.elevation)
+      this.setElevation(layers.elevation);
+    if (layers.plate || layers.crust || layers.boundary) {
+      this.plate = layers.plate ?? this.plate;
+      this.crust = layers.crust ?? this.crust;
+      this.boundary = layers.boundary ?? this.boundary;
+      this.uploadTectonics();
+    }
+    if (layers.plate || layers.velocityEast || layers.velocityNorth) {
+      this.velocityEast = layers.velocityEast ?? this.velocityEast;
+      this.velocityNorth = layers.velocityNorth ?? this.velocityNorth;
+      this.rebuildArrows();
+    }
   }
 
   /** Uploads a per-cell elevation layer (metres) into the face textures. */
@@ -115,6 +174,11 @@ export class Globe {
     }
   }
 
+  /** Pushes the land up radially, in elevation mode, by this many times its real height (0 draws a plain sphere). */
+  setReliefExaggeration(factor: number): void {
+    this.shared.exaggeration.value = factor;
+  }
+
   /** Direction of the light under even lighting, in the planet's frame; it only shades relief. */
   setEvenLightDirection(x: number, y: number, z: number): void {
     this.evenLight.set(x, y, z).normalize();
@@ -126,6 +190,8 @@ export class Globe {
 
   setMapMode(mode: MapMode): void {
     this.shared.mode.value = MODE_IDS[mode];
+    for (const mesh of this.arrowMeshes)
+      mesh.visible = mode === 'plates';
   }
 
   /** Background behind the planet, as a CSS colour. */
@@ -153,8 +219,17 @@ export class Globe {
       data.needsUpdate = true;
       this.textures.push(data);
 
+      // Plate, boundary type and crust of each cell, as bytes read without blending.
+      const tectonics = new DataTexture(new Uint8Array(side * side * 4), side, side, RGBAFormat, UnsignedByteType);
+      tectonics.magFilter = NearestFilter;
+      tectonics.minFilter = NearestFilter;
+      tectonics.generateMipmaps = false;
+      tectonics.needsUpdate = true;
+      this.tectonicTextures.push(tectonics);
+
       const material = new MeshBasicNodeMaterial();
-      material.colorNode = faceColor(face, data, this.grid.resolution, this.shared);
+      material.colorNode = faceColor(face, data, tectonics, this.grid.resolution, this.shared);
+      material.positionNode = displacedPosition(data, this.grid.resolution, this.shared);
       this.materials.push(material);
       this.meshes[face]!.material = material;
     }
@@ -163,11 +238,51 @@ export class Globe {
   private disposeFaceMaterials(): void {
     for (const material of this.materials)
       material.dispose();
-    for (const data of this.textures)
+    for (const data of [...this.textures, ...this.tectonicTextures])
       data.dispose();
     this.materials.length = 0;
     this.textures.length = 0;
+    this.tectonicTextures.length = 0;
   }
+
+  private rebuildArrows(): void {
+    for (const [index, layer] of ARROW_LAYERS.entries()) {
+      const mesh = this.arrowMeshes[index]!;
+      mesh.geometry.dispose();
+      const geometry = emptyArrowGeometry();
+      if (this.plate && this.velocityEast && this.velocityNorth) {
+        const positions = buildPlateArrows(this.grid, this.plate, this.velocityEast, this.velocityNorth, layer);
+        geometry.setAttribute('position', new BufferAttribute(positions, 3));
+      }
+      mesh.geometry = geometry;
+    }
+  }
+
+  private uploadTectonics(): void {
+    const side = this.grid.resolution + 2;
+    const count = this.grid.cellCount;
+    const empty = new Uint8Array(count);
+    const plate = this.plate ?? new Uint8Array(count).fill(UNASSIGNED_PLATE);
+    for (let face = 0; face < FACE_COUNT; face++) {
+      const plates = buildBorderedFace(this.grid, face, plate);
+      const boundaries = buildBorderedFace(this.grid, face, this.boundary ?? empty);
+      const crusts = buildBorderedFace(this.grid, face, this.crust ?? empty);
+      const bytes = this.tectonicTextures[face]!.image.data as Uint8Array;
+      for (let k = 0; k < side * side; k++) {
+        bytes[k * 4] = plates[k]!;
+        bytes[k * 4 + 1] = boundaries[k]!;
+        bytes[k * 4 + 2] = crusts[k]!;
+        bytes[k * 4 + 3] = 255;
+      }
+      this.tectonicTextures[face]!.needsUpdate = true;
+    }
+  }
+}
+
+function emptyArrowGeometry(): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(0), 3));
+  return geometry;
 }
 
 function createFaceGeometry(face: number): BufferGeometry {
@@ -181,15 +296,30 @@ function createFaceGeometry(face: number): BufferGeometry {
   return geometry;
 }
 
+/** Face coordinate to texel coordinate, past the one-texel border of a face's data texture. */
+function texelOf(n: Node<'float'>): (s: Node<'float'>, t: Node<'float'>) => Node<'vec2'> {
+  return (s, t) => vec2(s.mul(n).add(1).div(n.add(2)), t.mul(n).add(1).div(n.add(2)));
+}
+
+/** The vertex position: on the sphere, or lifted by the land's height in elevation mode. */
+function displacedPosition(data: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+  return Fn(() => {
+    const st = uv();
+    // Level 0: a vertex shader has no screen derivatives to pick a level from.
+    const height = texture(data, texelOf(float(resolution))(st.x, st.y)).level(float(0)).r;
+    const lift = height.max(0).mul(shared.exaggeration).div(EARTH_RADIUS_M);
+    const lifted = select(shared.mode.equal(MODE_IDS.elevation), lift, float(0));
+    return positionGeometry.mul(float(1).add(lifted));
+  })();
+}
+
 /** The TSL colour of one face: base colour of the active map mode times the active lighting. */
-function faceColor(face: number, data: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+function faceColor(face: number, data: DataTexture, tectonics: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
   return Fn(() => {
     const normal = normalize(positionLocal);
     const st = uv();
     const n = float(resolution);
-    // Face coordinate to texel coordinate, past the one-texel border.
-    const texel = (s: Node<'float'>, t: Node<'float'>): Node<'vec2'> =>
-      vec2(s.mul(n).add(1).div(n.add(2)), t.mul(n).add(1).div(n.add(2)));
+    const texel = texelOf(n);
     const height = (s: Node<'float'>, t: Node<'float'>): Node<'float'> => texture(data, texel(s, t)).r;
 
     const s = st.x;
@@ -222,14 +352,44 @@ function faceColor(face: number, data: DataTexture, resolution: number, shared: 
     );
     const gridColor = color(FACE_TINTS[face]).mul(checker);
 
-    const ocean = mix(color(PALETTE.deepOcean), color(PALETTE.shallowOcean), smoothstep(-5000, 0, h));
+    const ocean = mix(color(ELEVATION_PALETTE.deepOcean), color(ELEVATION_PALETTE.shallowOcean), smoothstep(-5000, 0, h));
     const land = mix(
-      mix(color(PALETTE.lowland), color(PALETTE.highland), smoothstep(0, 3000, h)),
-      color(PALETTE.snow),
+      mix(color(ELEVATION_PALETTE.lowland), color(ELEVATION_PALETTE.highland), smoothstep(0, 3000, h)),
+      color(ELEVATION_PALETTE.snow),
       smoothstep(3500, 5500, h),
     );
     const elevationColor = select(isLand, land, ocean);
-    const base = select(isElevation, elevationColor, gridColor);
+
+    // Plates: one tint per plate (brighter on continental crust), boundary lines in a style per type.
+    const bytes = texture(tectonics, texel(s, t));
+    const plateId = bytes.r.mul(255).round();
+    const boundaryType = bytes.g.mul(255).round();
+    const isContinental = bytes.b.mul(255).round().greaterThan(0.5);
+    const hue = plateId.mul(0.618034).add(0.07).add(vec3(0, 1 / 3, 2 / 3));
+    // The cosine palette is in display (sRGB) values, like the legend's; the shader works in linear light.
+    const tint = hue.mul(Math.PI * 2).cos().mul(0.35).add(0.55).pow(2.2);
+    const crustShade = select(isContinental, float(1), float(OCEANIC_CRUST_SHADE));
+    const plateColor = select(plateId.equal(UNASSIGNED_PLATE), vec3(UNASSIGNED_LINEAR.r, UNASSIGNED_LINEAR.g, UNASSIGNED_LINEAR.b), tint.mul(crustShade));
+    // A pattern runs along (s + t) in degrees, so a line is chopped into dashes whichever way it goes.
+    const along = s.add(t).mul(90);
+    let lineOn: Node<'float'> = float(0);
+    for (const style of BOUNDARY_STYLES) {
+      let on: Node<'float'> = float(1);
+      if (style.dash.length > 1) {
+        const at = along.mod(dashPeriod(style.dash));
+        on = float(0);
+        let start = 0;
+        for (const [index, length] of style.dash.entries()) {
+          if (index % 2 === 0)
+            on = on.add(select(at.greaterThanEqual(start).and(at.lessThan(start + length)), float(1), float(0)));
+          start += length;
+        }
+      }
+      lineOn = lineOn.add(select(boundaryType.equal(style.type), on, float(0)));
+    }
+    const platesColor = mix(plateColor, color(BOUNDARY_LINE_COLOR), lineOn.clamp(0, 1).mul(0.92));
+
+    const base = select(isElevation, elevationColor, select(shared.mode.equal(MODE_IDS.plates), platesColor, gridColor));
 
     // Sun: a day side, a night side and a soft twilight band between.
     const day = smoothstep(-0.12, 0.2, dot(normal, shared.sun));

@@ -188,3 +188,26 @@ describe('cubeSphereGrid sampling', () => {
     }
   });
 });
+
+describe('cubeSphereGrid tables', () => {
+  it('lists every cell\'s direction, equal to cellDirection', () => {
+    const table = grid.directionTable();
+    expect(table).toBe(grid.directionTable());
+    expect(table.length).toBe(grid.cellCount * 3);
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      const d = grid.cellDirection(cell);
+      expect(table[cell * 3]).toBeCloseTo(d.x, 6);
+      expect(table[cell * 3 + 1]).toBeCloseTo(d.y, 6);
+      expect(table[cell * 3 + 2]).toBeCloseTo(d.z, 6);
+    }
+  });
+
+  it('lists every cell\'s four neighbours, equal to neighbor', () => {
+    const table = grid.neighborTable();
+    expect(table).toBe(grid.neighborTable());
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      for (const direction of DIRECTIONS)
+        expect(table[cell * 4 + direction]).toBe(grid.neighbor(cell, direction));
+    }
+  });
+});

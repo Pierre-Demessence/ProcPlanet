@@ -19,5 +19,5 @@ export type WorkerResponse = ErrorResponse | PipelineEvent;
 export function transferablesOf(response: WorkerResponse): ArrayBuffer[] {
   if (response.type !== 'snapshot' && response.type !== 'done')
     return [];
-  return (Object.values(response.layers) as Float32Array[]).map(layer => layer.buffer as ArrayBuffer);
+  return (Object.values(response.layers) as ArrayBufferView[]).map(layer => layer.buffer as ArrayBuffer);
 }

@@ -151,6 +151,8 @@ export class CubeSphereGrid {
   /** Cells per face edge (N). */
   readonly resolution: number;
   private areas: Float64Array | null = null;
+  private directions: Float32Array | null = null;
+  private neighbors: Int32Array | null = null;
 
   constructor(resolution: number) {
     if (!Number.isInteger(resolution) || resolution < 2)
@@ -195,6 +197,24 @@ export class CubeSphereGrid {
     const i = Math.min(n - 1, Math.max(0, Math.floor(s * n)));
     const j = Math.min(n - 1, Math.max(0, Math.floor(t * n)));
     return this.cellIndex(face, i, j);
+  }
+
+  /**
+   * The unit direction of every cell centre, three floats per cell (x, y, z), built once and shared:
+   * far cheaper than calling `cellDirection` per cell.
+   */
+  directionTable(): Float32Array {
+    this.directions ??= this.computeDirections();
+    return this.directions;
+  }
+
+  /**
+   * The four edge neighbours of every cell, in the order +u, -u, +v, -v, four ints per cell, built
+   * once and shared: the fast way to walk the grid.
+   */
+  neighborTable(): Int32Array {
+    this.neighbors ??= this.computeNeighbors();
+    return this.neighbors;
   }
 
   /** The cells sharing an edge with this one, in the order +u, -u, +v, -v. */
@@ -273,6 +293,51 @@ export class CubeSphereGrid {
     if (iOut)
       return values[this.neighbor(inside, i < 0 ? 1 : 0)]!;
     return values[this.neighbor(inside, j < 0 ? 3 : 2)]!;
+  }
+
+  private computeDirections(): Float32Array {
+    const n = this.resolution;
+    const table = new Float32Array(this.cellCount * 3);
+    const tangents = new Float64Array(n);
+    for (let k = 0; k < n; k++)
+      tangents[k] = Math.tan(((k + 0.5) / n - 0.5) * QUARTER_TURN);
+    for (let face = 0; face < FACE_COUNT; face++) {
+      const axes = FACE_AXES[face]!;
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const a = tangents[i]!;
+          const b = tangents[j]!;
+          const x = axes.normal.x + a * axes.u.x + b * axes.v.x;
+          const y = axes.normal.y + a * axes.u.y + b * axes.v.y;
+          const z = axes.normal.z + a * axes.u.z + b * axes.v.z;
+          const length = Math.hypot(x, y, z);
+          const at = this.cellIndex(face, i, j) * 3;
+          table[at] = x / length;
+          table[at + 1] = y / length;
+          table[at + 2] = z / length;
+        }
+      }
+    }
+    return table;
+  }
+
+  private computeNeighbors(): Int32Array {
+    const n = this.resolution;
+    const table = new Int32Array(this.cellCount * 4);
+    for (let face = 0; face < FACE_COUNT; face++) {
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const cell = this.cellIndex(face, i, j);
+          const at = cell * 4;
+          // Inside the face a neighbour is plain arithmetic; only the edges cross to another face.
+          table[at] = i + 1 < n ? cell + 1 : this.neighbor(cell, 0);
+          table[at + 1] = i > 0 ? cell - 1 : this.neighbor(cell, 1);
+          table[at + 2] = j + 1 < n ? cell + n : this.neighbor(cell, 2);
+          table[at + 3] = j > 0 ? cell - n : this.neighbor(cell, 3);
+        }
+      }
+    }
+    return table;
   }
 
   private computeFaceAreas(): Float64Array {
