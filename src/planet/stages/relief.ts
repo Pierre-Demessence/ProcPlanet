@@ -1,5 +1,6 @@
 import { perlin3D } from '@pierre/ecs/modules/noise';
 
+import type { PlanetData } from '../planet-data';
 import type { Stage } from './stage';
 
 import { FAR_M, propagateDistance } from '../distance';
@@ -13,6 +14,10 @@ import { areaQuantile } from '../quantile';
 
 /** Depth of the shelf edge, in metres below the (not yet levelled) coast. */
 const SHELF_M = -130;
+/** The coastal ramp of a piece of continent is at most this share of how far inland the piece reaches. */
+const SMALL_PIECE_RAMP = 0.5;
+/** The shortest coastal ramp, in metres, so a piece only one cell wide still has one. */
+const MIN_RAMP_M = 10_000;
 /** Steps in which the uplift rises while watching. */
 const RISE_STEPS = 4;
 /** Uplift (m) at which the ground counts as fully mountainous for the ridged noise. */
@@ -22,6 +27,10 @@ const LAND_KNEE_M = 4500;
 const LAND_SPAN_M = 4500;
 const SEA_KNEE_M = -6000;
 const SEA_SPAN_M = 5000;
+/** Below this ocean coverage (as a share), the lowest land is squeezed towards sea level; see `heightAboveSea`. */
+const LOWLAND_SHARE = 0.1;
+/** The factor that ground between sea level and that lowland is squeezed by. */
+const DRY_SQUEEZE = 0.1;
 /** The sea level of a quick view uses every n-th cell of a face. */
 const QUICK_STRIDE = 5;
 
@@ -47,6 +56,55 @@ export function limitElevation(metres: number): number {
   return metres;
 }
 
+/**
+ * Height above sea level of a raw height. On a nearly dry planet the sea sits
+ * in the deepest rifts and trenches, which would lift every plain a kilometre
+ * or more, so the ground between sea level and `lowland` (the height that a
+ * tenth of the surface lies below) is squeezed to a tenth of its height. The
+ * order of heights, and so the ocean coverage, is kept.
+ */
+export function heightAboveSea(raw: number, seaLevel: number, lowland: number): number {
+  if (raw <= seaLevel || lowland <= seaLevel)
+    return raw - seaLevel;
+  if (raw < lowland)
+    return (raw - seaLevel) * DRY_SQUEEZE;
+  return (lowland - seaLevel) * DRY_SQUEEZE + raw - lowland;
+}
+
+/**
+ * For each continental cell, the greatest distance to the coast found anywhere
+ * in its piece of continental crust (edge-connected): how far inland the piece reaches.
+ */
+function deepestInPiece(data: PlanetData, toCoast: Float32Array): Float32Array {
+  const { grid, layers } = data;
+  const neighbors = grid.neighborTable();
+  const depth = new Float32Array(grid.cellCount);
+  const seen = new Uint8Array(grid.cellCount);
+  const piece: number[] = [];
+  for (let start = 0; start < grid.cellCount; start++) {
+    if (seen[start] === 1 || layers.crust[start] !== CRUST_CONTINENTAL)
+      continue;
+    piece.length = 0;
+    piece.push(start);
+    seen[start] = 1;
+    let deepest = 0;
+    for (let at = 0; at < piece.length; at++) {
+      const cell = piece[at]!;
+      deepest = Math.max(deepest, toCoast[cell]!);
+      for (let k = 0; k < 4; k++) {
+        const next = neighbors[cell * 4 + k]!;
+        if (seen[next] === 0 && layers.crust[next] === CRUST_CONTINENTAL) {
+          seen[next] = 1;
+          piece.push(next);
+        }
+      }
+    }
+    for (const cell of piece)
+      depth[cell] = deepest;
+  }
+  return depth;
+}
+
 export const reliefStage: Stage = {
   label: 'Relief',
   name: 'relief',
@@ -69,6 +127,9 @@ export const reliefStage: Stage = {
       }
     }
     const toCoast = propagateDistance(grid, edges, settings.radius);
+    const pieceDepth = deepestInPiece(data, toCoast.distance);
+    // Half a cell, in metres: a face edge spans a quarter of a great circle.
+    const halfCell = Math.PI / 4 * settings.radius / grid.resolution;
     context.progress(0.1);
 
     // Where the shape is fixed from the start (base) and where the tectonics and the noise add to it (rise).
@@ -79,7 +140,8 @@ export const reliefStage: Stage = {
       const y = directions[cell * 3 + 1]!;
       const z = directions[cell * 3 + 2]!;
       const continental = layers.crust[cell] === CRUST_CONTINENTAL;
-      const away = toCoast.distance[cell]! >= FAR_M ? 1e7 : toCoast.distance[cell]!;
+      // The coast lies between the last cells of each crust, half a cell beyond the centre of either.
+      const away = (toCoast.distance[cell]! >= FAR_M ? 1e7 : toCoast.distance[cell]!) + halfCell;
       const signed = continental ? away : -away;
       // Quiet (passive) coasts far from boundaries have wide shelves, active ones narrow.
       const passive = smoothstep(0, 600_000, layers.boundaryDistance[cell]!);
@@ -88,7 +150,8 @@ export const reliefStage: Stage = {
       const interior = 550 + 500 * (0.6 * perlin3D(x * 2, y * 2, z * 2, noiseSeed) + 0.4 * perlin3D(x * 5, y * 5, z * 5, noiseSeed + 1));
       let height: number;
       if (signed >= 0) {
-        const coastWidth = 60_000 + 140_000 * passive;
+        // A small piece of continent rises over a shorter ramp, so it becomes an island instead of a sunken disc.
+        const coastWidth = Math.max(MIN_RAMP_M, Math.min(60_000 + 140_000 * passive, SMALL_PIECE_RAMP * (pieceDepth[cell]! + halfCell)));
         height = SHELF_M + (interior - SHELF_M) * smoothstep(0, coastWidth, signed);
       }
       else {
@@ -137,9 +200,11 @@ export const reliefStage: Stage = {
       const fraction = step / RISE_STEPS;
       for (let cell = 0; cell < count; cell++)
         raw[cell] = base[cell]! + fraction * rise[cell]!;
-      const seaLevel = areaQuantile(grid, raw, percent, step === RISE_STEPS ? 1 : QUICK_STRIDE);
+      const stride = step === RISE_STEPS ? 1 : QUICK_STRIDE;
+      const seaLevel = areaQuantile(grid, raw, percent, stride);
+      const lowland = percent < LOWLAND_SHARE ? areaQuantile(grid, raw, LOWLAND_SHARE, stride) : seaLevel;
       for (let cell = 0; cell < count; cell++)
-        layers.elevation[cell] = limitElevation(raw[cell]! - seaLevel);
+        layers.elevation[cell] = limitElevation(heightAboveSea(raw[cell]!, seaLevel, lowland));
       context.snapshot(['elevation']);
       context.progress(0.7 + 0.3 * fraction);
     }

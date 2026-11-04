@@ -18,6 +18,16 @@ import { addHotspots, addOldBelts, buildTectonics } from './tectonics';
 const GROWTH_SNAPSHOTS = 10;
 /** Best-of-n placement of plate seeds: a few tries each, keeping the one farthest from the others. */
 const SEED_CANDIDATES = 3;
+/** Strength, base frequency and octaves of the noise that warps plate borders. */
+const GROWTH_WARP = 0.35;
+const GROWTH_WARP_FREQUENCY = 1.5;
+const GROWTH_WARP_OCTAVES = 3;
+/** Latest start of a plate's growth, as a share of a typical plate's radius. */
+const GROWTH_HEAD_START = 0.4;
+/** ...but never more than this share of the angle to the nearest other seed. */
+const GROWTH_HEAD_START_CAP = 0.25;
+/** Pieces of crust smaller than this share of the surface (about 50,000 km² on Earth) join the crust around them. */
+const MIN_CRUST_PIECE_SHARE = 1e-4;
 /** Continental crust covers this much more of the surface than the land above sea level: the submerged shelves. */
 const SHELF_SHARE = 0.06;
 
@@ -119,9 +129,11 @@ class GrowthHeap {
 }
 
 /**
- * Grows the plates from random seed cells by a flood fill whose steps cost more
- * or less from place to place (smooth noise), so borders wander instead of
- * running straight, and faster-growing plates end up larger. Writes `plate`.
+ * Grows the plates from random seed cells. Every cell goes to the plate whose
+ * seed is nearest, measured between noise-warped positions, so borders wander
+ * at every scale instead of running straight; a plate also starts a little
+ * late and grows a little faster or slower, so sizes differ. The plates spread
+ * from cell to cell, so each stays in one piece. Writes `plate`.
  */
 export function growPlates(data: PlanetData, count: number, rng: SeededRng, noiseSeed: number, onProgress: (done: number) => void = () => {}): void {
   const { grid, layers } = data;
@@ -164,48 +176,96 @@ export function growPlates(data: PlanetData, count: number, rng: SeededRng, nois
     seeds.push(bestCell);
   }
 
-  const weights = Array.from({ length: count }, () => 0.45 + 1.1 * rng());
+  // Growth speeds alone make a slow plate a round island inside its faster
+  // neighbours; late starts make sizes differ while borders stay open curves.
+  const weights = Array.from({ length: count }, () => 0.75 + 0.5 * rng());
+  // A plate's typical radius in radians: its share of the sphere as a disc.
+  const spacing = Math.sqrt(4 / count);
+  const delays = Array.from({ length: count }, () => GROWTH_HEAD_START * spacing * rng() ** 2);
 
-  // Cost of entering each cell: about 1, varying smoothly.
-  const cost = new Float32Array(grid.cellCount);
+  // Every cell's position pushed around by fractal noise: distances between
+  // warped positions make borders that wander like coastlines.
+  const warped = new Float32Array(grid.cellCount * 3);
   for (let cell = 0; cell < grid.cellCount; cell++) {
     const x = directions[cell * 3]!;
     const y = directions[cell * 3 + 1]!;
     const z = directions[cell * 3 + 2]!;
-    const value = 1 + 0.5 * perlin3D(x * 3, y * 3, z * 3, noiseSeed) + 0.25 * perlin3D(x * 8, y * 8, z * 8, noiseSeed + 1);
-    cost[cell] = Math.max(0.25, value);
+    const wx = x + GROWTH_WARP * warpNoise(x, y, z, noiseSeed);
+    const wy = y + GROWTH_WARP * warpNoise(x, y, z, noiseSeed + 10);
+    const wz = z + GROWTH_WARP * warpNoise(x, y, z, noiseSeed + 20);
+    const length = Math.hypot(wx, wy, wz) || 1;
+    warped[cell * 3] = wx / length;
+    warped[cell * 3 + 1] = wy / length;
+    warped[cell * 3 + 2] = wz / length;
   }
+  const angle = (a: number, b: number): number => 2 * Math.asin(Math.min(1, Math.hypot(
+    warped[a * 3]! - warped[b * 3]!,
+    warped[a * 3 + 1]! - warped[b * 3 + 1]!,
+    warped[a * 3 + 2]! - warped[b * 3 + 2]!,
+  ) / 2));
+  // A start later than a fraction of the way to the nearest other seed would
+  // let that plate's front reach this seed first and leave a plate of a cell or two.
+  seeds.forEach((seed, plate) => {
+    let nearest = Math.PI;
+    for (const other of seeds) {
+      if (other !== seed)
+        nearest = Math.min(nearest, angle(seed, other));
+    }
+    delays[plate] = Math.min(delays[plate]!, GROWTH_HEAD_START_CAP * nearest);
+  });
+  const key = (cell: number, plate: number): number => (angle(cell, seeds[plate]!) + delays[plate]!) / weights[plate]!;
 
+  // Seed cells are claimed up front, so a late plate still has its seed.
   const best = new Float64Array(grid.cellCount).fill(Infinity);
   const heap = new GrowthHeap(grid.cellCount);
   seeds.forEach((cell, plate) => {
-    best[cell] = 0;
-    heap.push(0, cell, plate);
+    layers.plate[cell] = plate;
+    best[cell] = key(cell, plate);
+    heap.push(best[cell], cell, plate);
   });
   const entry = { cell: 0, key: 0, owner: 0 };
-  let assigned = 0;
+  let assigned = seeds.length;
   let nextReport = 1;
   while (heap.size > 0) {
     heap.pop(entry);
-    if (layers.plate[entry.cell] !== UNASSIGNED_PLATE)
+    if (entry.key > best[entry.cell]!)
       continue;
-    layers.plate[entry.cell] = entry.owner;
-    assigned++;
-    if (assigned >= grid.cellCount * nextReport / GROWTH_SNAPSHOTS) {
-      onProgress(assigned / grid.cellCount);
-      nextReport++;
+    const claimed = layers.plate[entry.cell]!;
+    if (claimed === UNASSIGNED_PLATE) {
+      layers.plate[entry.cell] = entry.owner;
+      assigned++;
+      if (assigned >= grid.cellCount * nextReport / GROWTH_SNAPSHOTS) {
+        onProgress(assigned / grid.cellCount);
+        nextReport++;
+      }
+    }
+    else if (claimed !== entry.owner) {
+      continue;
     }
     for (let k = 0; k < 4; k++) {
       const next = neighbors[entry.cell * 4 + k]!;
       if (layers.plate[next] !== UNASSIGNED_PLATE)
         continue;
-      const reach = entry.key + cost[next]! / weights[entry.owner]!;
+      const reach = key(next, entry.owner);
       if (reach < best[next]!) {
         best[next] = reach;
         heap.push(reach, next, entry.owner);
       }
     }
   }
+}
+
+/** One channel of the plate-border warp: fractal noise in about -1 to 1. */
+function warpNoise(x: number, y: number, z: number, seed: number): number {
+  let sum = 0;
+  let amplitude = 1;
+  let frequency = GROWTH_WARP_FREQUENCY;
+  for (let octave = 0; octave < GROWTH_WARP_OCTAVES; octave++) {
+    sum += amplitude * perlin3D(x * frequency, y * frequency, z * frequency, seed + octave);
+    amplitude *= 0.5;
+    frequency *= 2.3;
+  }
+  return sum;
 }
 
 /**
@@ -240,6 +300,41 @@ export function placeContinents(grid: CubeSphereGrid, crust: Uint8Array, oceanCo
   const threshold = areaQuantile(grid, values, 1 - share);
   for (let cell = 0; cell < grid.cellCount; cell++)
     crust[cell] = values[cell]! >= threshold ? CRUST_CONTINENTAL : CRUST_OCEANIC;
+  // Specks where the noise barely crosses the cut would each get a full shelf
+  // and slope, a few hundred kilometres across, and read as round shallow discs.
+  const minArea = MIN_CRUST_PIECE_SHARE * 4 * Math.PI;
+  flipSmallPieces(grid, crust, CRUST_CONTINENTAL, CRUST_OCEANIC, minArea);
+  flipSmallPieces(grid, crust, CRUST_OCEANIC, CRUST_CONTINENTAL, minArea);
+}
+
+/** Turns every edge-connected piece of `kind` smaller than `minArea` (unit sphere) into `other`. */
+function flipSmallPieces(grid: CubeSphereGrid, crust: Uint8Array, kind: number, other: number, minArea: number): void {
+  const neighbors = grid.neighborTable();
+  const seen = new Uint8Array(grid.cellCount);
+  const piece: number[] = [];
+  for (let start = 0; start < grid.cellCount; start++) {
+    if (seen[start] === 1 || crust[start] !== kind)
+      continue;
+    piece.length = 0;
+    piece.push(start);
+    seen[start] = 1;
+    let area = 0;
+    for (let at = 0; at < piece.length; at++) {
+      const cell = piece[at]!;
+      area += grid.cellArea(cell);
+      for (let k = 0; k < 4; k++) {
+        const next = neighbors[cell * 4 + k]!;
+        if (seen[next] === 0 && crust[next] === kind) {
+          seen[next] = 1;
+          piece.push(next);
+        }
+      }
+    }
+    if (area < minArea) {
+      for (const cell of piece)
+        crust[cell] = other;
+    }
+  }
 }
 
 /** The layers that show the plates working, in plates mode. */

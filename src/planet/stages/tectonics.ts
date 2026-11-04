@@ -30,6 +30,16 @@ export interface PlateMotion {
   speed: number;
 }
 
+const BOUNDARY_TYPES = [
+  BOUNDARY_COLLISION,
+  BOUNDARY_SUBDUCTION,
+  BOUNDARY_ISLAND_ARC,
+  BOUNDARY_RIDGE,
+  BOUNDARY_RIFT,
+  BOUNDARY_TRANSFORM,
+] as const;
+/** Radius, in cells, over which a boundary's direction and approach speed are measured. */
+const NORMAL_RADIUS_CELLS = 3;
 /** Approach (positive) or separation (negative) speed, in cm/yr, below which plates just slide past each other. */
 const SLIDING_BELOW = 1;
 /** Oceanic crust older than this stops sinking, in millions of years. */
@@ -70,6 +80,10 @@ export function classifyBoundaries(data: PlanetData, motions: readonly PlateMoti
   const neighbors = grid.neighborTable();
   const convergence = new Float32Array(grid.cellCount);
   const role = new Uint8Array(grid.cellCount);
+  const walker = new DiscWalker(grid);
+  const normalRadius = NORMAL_RADIUS_CELLS * Math.PI / 2 / grid.resolution;
+  const rawConvergence = new Float32Array(grid.cellCount);
+  const otherCell = new Int32Array(grid.cellCount).fill(-1);
 
   for (let cell = 0; cell < grid.cellCount; cell++) {
     const plate = layers.plate[cell]!;
@@ -88,17 +102,62 @@ export function classifyBoundaries(data: PlanetData, motions: readonly PlateMoti
       const bz = directions[next * 3 + 2]!;
       // The boundary lies between the two cells; measure the motion there, across it.
       const p = normalize({ x: ax + bx, y: ay + by, z: az + bz });
-      const along = (bx - ax) * p.x + (by - ay) * p.y + (bz - az) * p.z;
-      const across = normalize({ x: bx - ax - along * p.x, y: by - ay - along * p.y, z: bz - az - along * p.z });
+      // Across is the boundary's direction over a few cells, not the step to this
+      // neighbour: on a boundary running diagonally to the grid, the steps
+      // alternate between the two grid axes, and a sliding boundary would read
+      // as colliding and splitting cell by cell.
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      walker.walk(cell, normalRadius, 1, (visited) => {
+        const owner = layers.plate[visited]!;
+        const side = owner === nextPlate ? 1 : owner === plate ? -1 : 0;
+        nx += side * (directions[visited * 3]! - ax);
+        ny += side * (directions[visited * 3 + 1]! - ay);
+        nz += side * (directions[visited * 3 + 2]! - az);
+      });
+      if (nx * (bx - ax) + ny * (by - ay) + nz * (bz - az) <= 0) {
+        nx = bx - ax;
+        ny = by - ay;
+        nz = bz - az;
+      }
+      const along = nx * p.x + ny * p.y + nz * p.z;
+      const across = normalize({ x: nx - along * p.x, y: ny - along * p.y, z: nz - along * p.z });
       const va = plateVelocity(motions[plate]!, p);
       const vb = plateVelocity(motions[nextPlate]!, p);
       const approach = (va.x - vb.x) * across.x + (va.y - vb.y) * across.y + (va.z - vb.z) * across.z;
       if (Math.abs(approach) > strongest) {
         strongest = Math.abs(approach);
-        convergence[cell] = approach;
+        rawConvergence[cell] = approach;
         other = next;
       }
     }
+    otherCell[cell] = other;
+  }
+
+  // The approach speed, averaged along the boundary between the same two
+  // plates, so neighbouring boundary cells do not flip between types.
+  for (let cell = 0; cell < grid.cellCount; cell++) {
+    const other = otherCell[cell]!;
+    if (other < 0)
+      continue;
+    const plate = layers.plate[cell]!;
+    const otherPlate = layers.plate[other]!;
+    let sum = 0;
+    let weight = 0;
+    walker.walk(cell, normalRadius, 1, (visited) => {
+      const visitedOther = otherCell[visited]!;
+      if (visitedOther >= 0 && layers.plate[visited] === plate && layers.plate[visitedOther] === otherPlate) {
+        sum += rawConvergence[visited]!;
+        weight++;
+      }
+    });
+    convergence[cell] = sum / weight;
+  }
+
+  for (let cell = 0; cell < grid.cellCount; cell++) {
+    const plate = layers.plate[cell]!;
+    const other = otherCell[cell]!;
     if (other < 0) {
       layers.boundary[cell] = BOUNDARY_NONE;
       continue;
@@ -143,34 +202,59 @@ const gauss = (x: number, width: number): number => Math.exp(-((x / width) ** 2)
 /**
  * The tectonic effect at distance `km` from a boundary: height added (m) and
  * volcanism (0 to 1). `diving` marks the side of a subduction that goes under.
+ * `minWidthKm` widens the narrow features to what the grid can draw: a ridge
+ * narrower than a cell shows the cells' staircase along the boundary.
  */
-function boundaryProfile(type: number, diving: boolean, km: number, speed: number): { uplift: number; volcanism: number } {
+function boundaryProfile(type: number, diving: boolean, km: number, speed: number, minWidthKm: number): { uplift: number; volcanism: number } {
+  const bump = (x: number, width: number): number => gauss(x, Math.hypot(width, minWidthKm));
   switch (type) {
     case BOUNDARY_COLLISION:
-      return { uplift: 4200 * speed * (0.6 * gauss(km, 280) + 0.4 * gauss(km, 850)), volcanism: 0.04 * gauss(km, 300) };
+      // A range along the suture, on a broader raised plateau that only fast collisions push high.
+      return { uplift: 3600 * speed * (0.55 * bump(km, 150) + 0.45 * Math.min(1, speed) * bump(km, 550)), volcanism: 0.04 * bump(km, 300) };
     case BOUNDARY_SUBDUCTION:
       // The trench sits at the foot of the continental slope, so it cuts well below the shelf there.
       if (diving)
-        return { uplift: -7000 * Math.min(1, speed) * gauss(km, 80), volcanism: 0 };
-      return { uplift: 3800 * speed * gauss(km - 150, 220), volcanism: gauss(km - 170, 90) };
+        return { uplift: -7000 * Math.min(1, speed) * bump(km, 80), volcanism: 0 };
+      return { uplift: 3800 * speed * bump(km - 150, 220), volcanism: bump(km - 170, 90) };
     case BOUNDARY_ISLAND_ARC:
       if (diving)
-        return { uplift: -5000 * Math.min(1, speed) * gauss(km, 80), volcanism: 0 };
-      return { uplift: 5000 * Math.min(speed, 1.2) * gauss(km - 130, 90), volcanism: gauss(km - 130, 70) };
+        return { uplift: -5000 * Math.min(1, speed) * bump(km, 80), volcanism: 0 };
+      return { uplift: 5000 * Math.min(speed, 1.2) * bump(km - 130, 90), volcanism: bump(km - 130, 70) };
     case BOUNDARY_RIDGE:
-      return { uplift: 500 * gauss(km, 60), volcanism: 0.4 * gauss(km, 40) };
+      return { uplift: 500 * bump(km, 60), volcanism: 0.4 * bump(km, 40) };
     case BOUNDARY_RIFT:
-      return { uplift: -700 * gauss(km, 50) + 900 * gauss(km - 110, 60), volcanism: 0.6 * gauss(km, 70) };
+      // One valley between raised flanks, not two separate walls.
+      return { uplift: -800 * bump(km, 50) + 700 * bump(km - 90, 60), volcanism: 0.6 * bump(km, 70) };
     case BOUNDARY_TRANSFORM:
-      return { uplift: -120 * gauss(km, 30), volcanism: 0 };
+      return { uplift: -120 * bump(km, 30), volcanism: 0 };
     default:
       return { uplift: 0, volcanism: 0 };
   }
 }
 
+/** How far from its boundary a type's profile still matters, in km: three widths past its farthest bump. */
+function profileReachKm(type: number, minWidthKm: number): number {
+  const past = (offset: number, width: number): number => offset + 3 * Math.hypot(width, minWidthKm);
+  switch (type) {
+    case BOUNDARY_COLLISION:
+      return past(0, 550);
+    case BOUNDARY_SUBDUCTION:
+      return past(150, 220);
+    case BOUNDARY_ISLAND_ARC:
+      return past(130, 90);
+    case BOUNDARY_RIDGE:
+      return past(0, 60);
+    case BOUNDARY_RIFT:
+      return past(90, 70);
+    default:
+      return past(0, 30);
+  }
+}
+
 /** Noise in 0 to 1 that breaks boundary effects up so ranges are not uniform walls. */
 function breakup(x: number, y: number, z: number, seed: number): number {
-  const value = 0.65 * perlin3D(x * 4, y * 4, z * 4, seed) + 0.35 * perlin3D(x * 9, y * 9, z * 9, seed + 1);
+  // The finest layer, a few hundred kilometres across, splits a belt into separate ranges.
+  const value = 0.5 * perlin3D(x * 4, y * 4, z * 4, seed) + 0.3 * perlin3D(x * 9, y * 9, z * 9, seed + 1) + 0.25 * perlin3D(x * 22, y * 22, z * 22, seed + 2);
   return Math.min(1, Math.max(0, 0.5 + 0.7 * value));
 }
 
@@ -195,7 +279,10 @@ export function buildTectonics(data: PlanetData, motions: readonly PlateMotion[]
 
   const toBoundary = propagateDistance(grid, boundaryCells, radius);
   layers.boundaryDistance.set(toBoundary.distance);
+  // About one cell: a face edge spans a quarter of a great circle.
+  const cellKm = Math.PI / 2 * radius / grid.resolution / 1000;
 
+  const factor = new Float32Array(grid.cellCount);
   for (let cell = 0; cell < grid.cellCount; cell++) {
     const x = directions[cell * 3]!;
     const y = directions[cell * 3 + 1]!;
@@ -207,24 +294,49 @@ export function buildTectonics(data: PlanetData, motions: readonly PlateMotion[]
     const lat = Math.asin(Math.min(1, Math.max(-1, y)));
     layers.velocityEast[cell] = -velocity.x * Math.sin(lon) - velocity.z * Math.cos(lon);
     layers.velocityNorth[cell] = -velocity.x * Math.sin(lat) * Math.cos(lon) + velocity.y * Math.cos(lat) + velocity.z * Math.sin(lat) * Math.sin(lon);
-
-    const source = toBoundary.source[cell]!;
-    if (source < 0) {
-      layers.uplift[cell] = 0;
-      layers.volcanism[cell] = 0;
-      continue;
-    }
-    const sourceRole = role[source]!;
-    const diving = layers.plate[cell] === layers.plate[source] ? sourceRole === 2 : sourceRole === 1;
-    const speed = Math.min(1.6, Math.max(0.35, Math.abs(convergence[source]!) / 5));
-    const profile = boundaryProfile(layers.boundary[source]!, diving, layers.boundaryDistance[cell]! / 1000, speed);
-    const factor = 0.55 + 0.9 * breakup(x, y, z, noiseSeed);
-    layers.uplift[cell] = profile.uplift * factor;
-    layers.volcanism[cell] = Math.min(1, profile.volcanism * factor);
+    factor[cell] = 0.55 + 0.9 * breakup(x, y, z, noiseSeed);
   }
 
-  // Ocean floor is as old as the time its crust has spread from the nearest ridge.
-  const toRidge = propagateDistance(grid, ridgeCells, radius);
+  // Each boundary type adds its profile by the distance to its own nearest
+  // cell, so ground between two boundaries of different kinds feels both, and
+  // an effect fades smoothly past the end of its stretch of boundary.
+  // Raised ground from different boundaries does not stack (the highest
+  // wins); trenches and valleys add up.
+  const raised = new Float32Array(grid.cellCount);
+  const lowered = new Float32Array(grid.cellCount);
+  layers.volcanism.fill(0);
+  for (const type of BOUNDARY_TYPES) {
+    const sources = boundaryCells.filter(cell => layers.boundary[cell] === type);
+    if (sources.length === 0)
+      continue;
+    const field = propagateDistance(grid, sources, radius, undefined, profileReachKm(type, cellKm) * 1000);
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      const source = field.source[cell]!;
+      if (source < 0)
+        continue;
+      const sourceRole = role[source]!;
+      const diving = layers.plate[cell] === layers.plate[source] ? sourceRole === 2 : sourceRole === 1;
+      const speed = Math.min(1.6, Math.max(0.35, Math.abs(convergence[source]!) / 5));
+      const profile = boundaryProfile(type, diving, field.distance[cell]! / 1000, speed, cellKm);
+      const uplift = profile.uplift * factor[cell]!;
+      if (uplift > 0)
+        raised[cell] = Math.max(raised[cell]!, uplift);
+      else
+        lowered[cell] = lowered[cell]! + uplift;
+      layers.volcanism[cell] = Math.max(layers.volcanism[cell]!, Math.min(1, profile.volcanism * factor[cell]!));
+    }
+  }
+  for (let cell = 0; cell < grid.cellCount; cell++)
+    layers.uplift[cell] = raised[cell]! + lowered[cell]!;
+
+  // Ocean floor is as old as the time its crust took to spread from a ridge at
+  // half that ridge's opening speed. Each cell takes the ridge whose crust
+  // reaches it first, not the nearest one, so ages meet without a jump where
+  // the crust of a fast and a slow ridge meet.
+  const halfRate = new Float32Array(grid.cellCount);
+  for (const ridge of ridgeCells)
+    halfRate[ridge] = Math.max(MIN_HALF_RATE, Math.abs(convergence[ridge]!) / 2);
+  const toRidge = propagateDistance(grid, ridgeCells, radius, halfRate);
   for (let cell = 0; cell < grid.cellCount; cell++) {
     if (layers.crust[cell] === CRUST_CONTINENTAL) {
       layers.crustAge[cell] = 0;
@@ -236,8 +348,7 @@ export function buildTectonics(data: PlanetData, motions: readonly PlateMotion[]
       layers.crustAge[cell] = 40 + 100 * breakup(directions[cell * 3]!, directions[cell * 3 + 1]!, directions[cell * 3 + 2]!, noiseSeed + 7);
       continue;
     }
-    const halfRate = Math.max(MIN_HALF_RATE, Math.abs(convergence[ridge]!) / 2);
-    const age = toRidge.distance[cell]! / 1000 / (KM_PER_MYR_PER_CM_YR * halfRate);
+    const age = toRidge.distance[cell]! / 1000 / (KM_PER_MYR_PER_CM_YR * halfRate[ridge]!);
     layers.crustAge[cell] = Math.min(MAX_AGE_MYR, age);
   }
 }

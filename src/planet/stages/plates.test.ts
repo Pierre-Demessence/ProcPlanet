@@ -64,6 +64,18 @@ describe('growPlates', () => {
     expect(reports.at(-1)).toBeCloseTo(1, 5);
   });
 
+  it('never squeezes a plate down to a speck, even with many plates', () => {
+    const fine = new CubeSphereGrid(128);
+    for (let seed = 1; seed <= 8; seed++) {
+      const data = createPlanetData(fine);
+      growPlates(data, 40, makeSeededRng(seed), seed * 7);
+      const sizes = Array.from<number>({ length: 40 }).fill(0);
+      for (const id of data.layers.plate)
+        sizes[id]!++;
+      expect(Math.min(...sizes), `seed ${seed}`).toBeGreaterThanOrEqual(10);
+    }
+  });
+
   it('gives plates of different sizes', () => {
     const data = createPlanetData(grid);
     growPlates(data, 14, makeSeededRng(4), 4);
@@ -88,6 +100,38 @@ describe('placeContinents', () => {
       return pieces(cell => crust[cell] === CRUST_CONTINENTAL);
     };
     expect(count(1)).toBeGreaterThan(count(0));
+  });
+});
+
+describe('placeContinents at a finer grid', () => {
+  it('leaves no speck of crust smaller than about 50,000 km², continental or oceanic', () => {
+    const fine = new CubeSphereGrid(128);
+    const crust = new Uint8Array(fine.cellCount);
+    placeContinents(fine, crust, 70, 1, 13);
+    const neighbors = fine.neighborTable();
+    const seen = new Uint8Array(fine.cellCount);
+    let smallest = Infinity;
+    for (let start = 0; start < fine.cellCount; start++) {
+      if (seen[start] === 1)
+        continue;
+      const kind = crust[start];
+      const piece = [start];
+      seen[start] = 1;
+      let area = 0;
+      for (let at = 0; at < piece.length; at++) {
+        const cell = piece[at]!;
+        area += fine.cellArea(cell);
+        for (let k = 0; k < 4; k++) {
+          const next = neighbors[cell * 4 + k]!;
+          if (seen[next] === 0 && crust[next] === kind) {
+            seen[next] = 1;
+            piece.push(next);
+          }
+        }
+      }
+      smallest = Math.min(smallest, area);
+    }
+    expect(smallest / (4 * Math.PI)).toBeGreaterThanOrEqual(1e-4);
   });
 });
 

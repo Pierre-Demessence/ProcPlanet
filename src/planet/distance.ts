@@ -15,12 +15,18 @@ export interface DistanceField {
  * with the nearest source carried along. Sources spread outward over the
  * four-neighbour graph and each cell keeps the closest source any neighbour
  * offers, measured exactly, so contours come out round instead of diamond-shaped.
+ *
+ * With `speeds` (per cell, read at the source cells), each cell instead takes
+ * the source that reaches it soonest, distance over that source's speed; the
+ * distance reported is still to that source. Cells farther than `maxMetres`
+ * from every source are left unreached, as if there were no sources.
  */
-export function propagateDistance(grid: CubeSphereGrid, sources: ArrayLike<number>, radius: number): DistanceField {
+export function propagateDistance(grid: CubeSphereGrid, sources: ArrayLike<number>, radius: number, speeds?: ArrayLike<number>, maxMetres = Infinity): DistanceField {
   const count = grid.cellCount;
   const directions = grid.directionTable();
   const neighbors = grid.neighborTable();
   const best = new Float64Array(count).fill(FAR_M);
+  const distance = new Float32Array(count).fill(FAR_M);
   const source = new Int32Array(count).fill(-1);
   // A cell waits in the queue at most once, so the ring never holds more than the cell count.
   const ring = new Int32Array(count + 1);
@@ -36,6 +42,7 @@ export function propagateDistance(grid: CubeSphereGrid, sources: ArrayLike<numbe
   for (let k = 0; k < sources.length; k++) {
     const cell = sources[k]!;
     best[cell] = 0;
+    distance[cell] = 0;
     source[cell] = cell;
     if (queued[cell] === 0)
       push(cell);
@@ -56,15 +63,19 @@ export function propagateDistance(grid: CubeSphereGrid, sources: ArrayLike<numbe
       const dz = directions[next * 3 + 2]! - sz;
       // Chord to arc: 2 asin(chord / 2) stays accurate for the small distances next to a source.
       const metres = 2 * Math.asin(Math.min(1, Math.hypot(dx, dy, dz) / 2)) * radius;
-      if (metres < best[next]!) {
-        best[next] = metres;
+      if (metres > maxMetres)
+        continue;
+      const key = speeds ? metres / speeds[from]! : metres;
+      if (key < best[next]!) {
+        best[next] = key;
+        distance[next] = metres;
         source[next] = from;
         if (queued[next] === 0)
           push(next);
       }
     }
   }
-  return { distance: Float32Array.from(best), source };
+  return { distance, source };
 }
 
 /** Walks the cells within a distance of a cell; keeps its scratch space between walks. */

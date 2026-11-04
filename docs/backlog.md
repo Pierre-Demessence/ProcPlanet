@@ -16,7 +16,6 @@ completes it, and bump `Next ID:` when adding one.
 ## Ideas
 
 - B12 Active coasts: continental crust is placed independently of the plates (as in the research recipe), so coastal ranges where ocean dives under a continent (boundary type 2, `classifyBoundaries` in `src/planet/stages/tectonics.ts`) are rare, about 1% of boundary cells. If planets lack Andes-like coasts, bias `placeContinents` towards convergent boundaries (M1.9 tuning).
-- B13 At very low ocean coverage the sea level is the percentile of a field that includes deep trenches, so a nearly all-land planet is a very high plateau (`reliefStage` in `src/planet/stages/relief.ts`, limited to about 9 km by `limitElevation`). Compress the land range when coverage is under about 10%.
 - B1 Life at real speed: time controls (pause, real time, faster) so anything visible can happen at planet scale (walking 5 km/h around the equator takes about 11 months, a plane at 900 km/h about 45 hours); only life near the camera is simulated in full, the rest by a coarser, cheaper simulation.
 - B2 Shape the world by hand, like WorldBox's god powers and Fantasy World Manager's world editors.
 - B3 Civilizations and history, as in Dwarf Fortress and Fantasy World Manager.

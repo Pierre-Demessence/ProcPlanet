@@ -41,6 +41,33 @@ describe('propagateDistance', () => {
     expect(none.source[0]).toBe(-1);
   });
 
+  it('with speeds, gives each cell the source that reaches it soonest, and the distance to that source', () => {
+    const slow = grid.directionToCell({ x: 1, y: 0, z: 0 });
+    const fast = grid.directionToCell({ x: 0, y: 0, z: 1 });
+    const speeds = new Float32Array(grid.cellCount);
+    speeds[slow] = 1;
+    speeds[fast] = 4;
+    const field = propagateDistance(grid, [slow, fast], RADIUS, speeds);
+    // Nearer the slow source, but the fast one gets there first.
+    const between = grid.directionToCell({ x: Math.cos(0.6), y: 0, z: Math.sin(0.6) });
+    expect(arc(between, slow)).toBeLessThan(arc(between, fast));
+    expect(field.source[between]).toBe(fast);
+    expect(field.distance[between]!).toBeCloseTo(arc(between, fast), -3);
+    expect(field.source[slow]).toBe(slow);
+  });
+
+  it('leaves cells beyond the reach unreached', () => {
+    const source = grid.directionToCell({ x: 1, y: 0, z: 0 });
+    const field = propagateDistance(grid, [source], RADIUS, undefined, 1_000_000);
+    const far = grid.directionToCell({ x: -1, y: 0, z: 0 });
+    expect(field.source[far]).toBe(-1);
+    expect(field.distance[far]).toBe(FAR_M);
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      if (field.source[cell]! >= 0)
+        expect(field.distance[cell]!).toBeLessThanOrEqual(1_000_000);
+    }
+  });
+
   it('crosses cube edges without a step in the distance', () => {
     const field = propagateDistance(grid, [grid.directionToCell({ x: 1, y: 0, z: 0 })], RADIUS);
     // Around the whole sphere the farthest cell is half a turn away.

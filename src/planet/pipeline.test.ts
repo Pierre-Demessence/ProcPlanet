@@ -4,7 +4,7 @@ import type { PipelineEvent } from './pipeline';
 import type { PlanetLayers } from './planet-data';
 
 import { generatePlanet, runPipeline, STAGES } from './pipeline';
-import { BOUNDARY_COLLISION, BOUNDARY_ISLAND_ARC, BOUNDARY_NONE, BOUNDARY_RIDGE, BOUNDARY_RIFT, BOUNDARY_TRANSFORM, hashPlanetLayers, LAYER_NAMES, oceanCoverageOf, UNASSIGNED_PLATE } from './planet-data';
+import { BOUNDARY_COLLISION, BOUNDARY_ISLAND_ARC, BOUNDARY_NONE, BOUNDARY_RIDGE, BOUNDARY_RIFT, BOUNDARY_TRANSFORM, CRUST_OCEANIC, hashPlanetLayers, LAYER_NAMES, oceanCoverageOf, UNASSIGNED_PLATE } from './planet-data';
 
 const SEEDS = [1, 2, 3, 12345, 0xFFFFFFFF];
 
@@ -170,6 +170,46 @@ describe('tectonic layers', () => {
       expect(high, `seed ${seed}`).toBeLessThan(0.2);
       expect(mid, `seed ${seed}`).toBeGreaterThan(0.03);
       expect(mid, `seed ${seed}`).toBeLessThan(0.6);
+    }
+  });
+
+  it('keep snow-capped heights to a few percent of the land at default settings', () => {
+    for (const seed of [1, 2, 3]) {
+      const { grid, layers } = generatePlanet({ resolution: 128, seed });
+      let land = 0;
+      let high = 0;
+      for (let cell = 0; cell < grid.cellCount; cell++) {
+        if (layers.elevation[cell]! < 0)
+          continue;
+        land += grid.cellArea(cell);
+        if (layers.elevation[cell]! >= 3500)
+          high += grid.cellArea(cell);
+      }
+      expect(high / land, `seed ${seed}`).toBeLessThan(0.04);
+    }
+  });
+
+  it('keep the plains of a planet without ocean low', () => {
+    for (const seed of [1, 2, 3]) {
+      const { elevation } = generatePlanet({ oceanCoverage: 0, resolution: 64, seed }).layers;
+      expect(elevation.filter(metres => metres >= 1000).length / elevation.length, `seed ${seed}`).toBeLessThan(0.3);
+    }
+  });
+
+  it('age the ocean floor without jumps between neighbouring cells', () => {
+    for (const seed of [1, 2, 3]) {
+      const { grid, layers } = generatePlanet({ resolution: 128, seed });
+      const neighbors = grid.neighborTable();
+      let jump = 0;
+      for (let cell = 0; cell < grid.cellCount; cell++) {
+        for (let k = 0; k < 4; k++) {
+          const next = neighbors[cell * 4 + k]!;
+          if (layers.crust[cell] === CRUST_OCEANIC && layers.crust[next] === CRUST_OCEANIC)
+            jump = Math.max(jump, Math.abs(layers.crustAge[cell]! - layers.crustAge[next]!));
+        }
+      }
+      // About the age of one cell's width of slow spreading; where the nearest ridge changed, ages jumped by 100 million years and more.
+      expect(jump, `seed ${seed}`).toBeLessThan(40);
     }
   });
 });

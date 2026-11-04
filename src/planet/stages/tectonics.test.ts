@@ -12,13 +12,14 @@ import {
   BOUNDARY_RIDGE,
   BOUNDARY_RIFT,
   BOUNDARY_SUBDUCTION,
+  BOUNDARY_TRANSFORM,
   createPlanetData,
   CRUST_CONTINENTAL,
   CRUST_OCEANIC,
 } from '../planet-data';
 import { normalizeSettings } from '../settings';
 import { reliefStage } from './relief';
-import { addHotspots, addOldBelts, buildTectonics } from './tectonics';
+import { addHotspots, addOldBelts, buildTectonics, classifyBoundaries } from './tectonics';
 
 // Synthetic two-plate worlds: the sphere split by the plane x = 0. The plates
 // turn in opposite senses about the z axis, so along the boundary the
@@ -134,6 +135,44 @@ describe('boundary types and relief on synthetic two-plate worlds (AC7)', () => 
     expect(mean(data, crest) - mean(data, flank)).toBeGreaterThan(1000);
     const ages = (cells: number[]): number => cells.reduce((sum, cell) => sum + crustAge[cell]!, 0) / cells.length;
     expect(ages(flank)).toBeGreaterThan(ages(crest) + 20);
+  });
+});
+
+describe('boundaries that do not follow the grid', () => {
+  it('reads plates sliding past each other along a boundary diagonal to the grid as sliding, cell after cell', () => {
+    // The plane y + z = 0 crosses the faces +X and -X diagonally to their grid.
+    const n = { x: 0, y: Math.SQRT1_2, z: Math.SQRT1_2 };
+    const data = createPlanetData(grid);
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      data.layers.plate[cell] = directions[cell * 3 + 1]! * n.y + directions[cell * 3 + 2]! * n.z > 0 ? 0 : 1;
+      data.layers.crust[cell] = CRUST_OCEANIC;
+    }
+    // Opposite turns about the boundary's own axis: the plates slide along it.
+    classifyBoundaries(data, [{ density: 0.2, pole: n, speed: 5 }, { density: 0.8, pole: { x: 0, y: -n.y, z: -n.z }, speed: 5 }]);
+    const diagonal = cellsWhere(cell => data.layers.boundary[cell] !== 0 && Math.abs(directions[cell * 3]!) > 0.8);
+    expect(diagonal.length).toBeGreaterThan(20);
+    expect(diagonal.every(cell => data.layers.boundary[cell] === BOUNDARY_TRANSFORM)).toBe(true);
+  });
+
+  it('lets a mountain belt reach ground that lies nearer to another kind of boundary', () => {
+    const data = world(CRUST_CONTINENTAL, CRUST_CONTINENTAL);
+    const { boundary, uplift } = data.layers;
+    const collision = cellsWhere(cell => boundary[cell] === BOUNDARY_COLLISION);
+    const sliding = cellsWhere(cell => boundary[cell] === BOUNDARY_TRANSFORM);
+    expect(sliding.length).toBeGreaterThan(0);
+    const nearest = (cell: number, sources: number[]): number => Math.min(...sources.map(source => Math.hypot(
+      directions[cell * 3]! - directions[source * 3]!,
+      directions[cell * 3 + 1]! - directions[source * 3 + 1]!,
+      directions[cell * 3 + 2]! - directions[source * 3 + 2]!,
+    ))) * RADIUS;
+    // Ground nearest a sliding boundary, but within reach of the collision just north of it.
+    const between = cellsWhere(cell => east(cell) && boundary[cell] === 0 && Math.abs(latitude(cell)) < 0.3).filter((cell) => {
+      const toCollision = nearest(cell, collision);
+      return toCollision < 400_000 && nearest(cell, sliding) < toCollision;
+    });
+    expect(between.length).toBeGreaterThan(0);
+    // Taken from the nearest boundary alone, this ground would get only the sliding boundary's slight dip.
+    expect(between.reduce((sum, cell) => sum + uplift[cell]!, 0) / between.length).toBeGreaterThan(100);
   });
 });
 
