@@ -1,10 +1,11 @@
-import type { PlanetLayers } from '@/planet/planet-data';
+import type { Lake, PlanetLayers } from '@/planet/planet-data';
 import type { StageName } from '@/planet/stages/stage';
 import type { MapMode } from '@/render/globe';
 
 /** The map mode that shows each stage's work. */
 export const STAGE_MAP_MODES: Readonly<Record<StageName, MapMode>> = {
   climate: 'precipitation',
+  erosion: 'elevation',
   plates: 'plates',
   relief: 'elevation',
 };
@@ -14,14 +15,14 @@ export const STAGE_MIN_MS = 500;
 
 /** The events watching plays back: the pipeline's, as the page receives them. */
 export type WatchEvent<Stage extends string = StageName>
-  = | { type: 'done'; layers: PlanetLayers }
+  = | { type: 'done'; lakes: Lake[]; layers: PlanetLayers }
     | { type: 'snapshot'; stage: Stage; layers: Partial<PlanetLayers> }
     | { type: 'stage-start'; stage: Stage };
 
 /** What to do on screen, in order. */
 export type WatchAction<Stage extends string = StageName>
   = | { type: 'apply'; layers: Partial<PlanetLayers> }
-    | { type: 'finish'; layers: PlanetLayers }
+    | { type: 'finish'; lakes: Lake[]; layers: PlanetLayers }
     | { type: 'show-stage'; stage: Stage };
 
 /**
@@ -76,7 +77,7 @@ export class WatchDirector<Stage extends string = StageName> {
       else if (event.type === 'stage-start')
         this.perform({ stage: event.stage, type: 'show-stage' });
       else
-        this.perform({ layers: event.layers, type: 'finish' });
+        this.perform({ lakes: event.lakes, layers: event.layers, type: 'finish' });
     }
   }
 }

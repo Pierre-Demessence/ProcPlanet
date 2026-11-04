@@ -6,7 +6,7 @@ import { AnimationFrameTickSource } from '@pierre/ecs/modules/tick';
 import { PerspectiveCamera } from 'three/webgpu';
 
 import type { PipelineEvent } from '@/planet/pipeline';
-import type { PlanetLayers } from '@/planet/planet-data';
+import type { Lake, PlanetLayers } from '@/planet/planet-data';
 import type { PlanetSettings } from '@/planet/settings';
 import type { Backend } from '@/render/backend';
 import type { Lighting, MapMode, Season } from '@/render/globe';
@@ -278,7 +278,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
 
   // Generation: the worker builds the planet; watching replays its stages at a watchable pace.
   const client = new GenerationClient(options.createWorker ?? createGenerationWorker);
-  let committed: { hash: string; layers: PlanetLayers; settings: PlanetSettings } | null = null;
+  let committed: { hash: string; lakes: readonly Lake[]; layers: PlanetLayers; settings: PlanetSettings } | null = null;
   let director: WatchDirector | null = null;
   let generating = false;
   let idleWaiters: (() => void)[] = [];
@@ -304,10 +304,10 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
       resolve();
   };
 
-  const finish = (planet: PlanetSettings, layers: PlanetLayers): void => {
+  const finish = (planet: PlanetSettings, layers: PlanetLayers, lakes: readonly Lake[]): void => {
     display(planet.resolution, layers);
     showMode(state.mapMode);
-    committed = { hash: hashPlanetLayers(layers), layers, settings: planet };
+    committed = { hash: hashPlanetLayers(layers, lakes), lakes, layers, settings: planet };
     container.dataset.hash = committed.hash;
     container.dataset.ready = 'true';
     endGeneration();
@@ -345,7 +345,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
       else if (action.type === 'apply')
         display(next.resolution, action.layers);
       else
-        finish(next, action.layers);
+        finish(next, action.layers, action.lakes);
     };
     const run = state.watching ? new WatchDirector(options.stageMinMs ?? STAGE_MIN_MS, perform) : null;
     director = run;
@@ -365,7 +365,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
         if (run)
           run.push(event, performance.now());
         else if (event.type === 'done')
-          finish(next, event.layers);
+          finish(next, event.layers, event.lakes);
       },
     });
   };

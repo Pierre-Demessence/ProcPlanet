@@ -1,4 +1,4 @@
-import type { LayerName, PlanetData, PlanetLayers } from './planet-data';
+import type { Lake, LayerName, PlanetData, PlanetLayers } from './planet-data';
 import type { SettingName } from './settings';
 import type { Stage, StageName } from './stages/stage';
 
@@ -7,6 +7,7 @@ import { copyLayers, createPlanetData } from './planet-data';
 import { stageRng } from './rng';
 import { normalizeSettings } from './settings';
 import { climateStage } from './stages/climate';
+import { erosionStage } from './stages/erosion';
 import { platesStage } from './stages/plates';
 import { reliefStage } from './stages/relief';
 
@@ -16,10 +17,17 @@ export type PipelineEvent
   /** `fraction` is the progress of the whole run, 0 to 1. */
     | { type: 'progress'; stage: StageName; fraction: number }
     | { type: 'snapshot'; stage: StageName; layers: Partial<PlanetLayers> }
-    | { type: 'done'; layers: PlanetLayers };
+    | { type: 'done'; layers: PlanetLayers; lakes: Lake[] };
+
+/**
+ * The climate runs twice: a first pass on the uplifted relief weights the erosion, and a final one
+ * on the eroded relief gives the climate the planet keeps. Both draw from the same random stream
+ * (the stage name), so the final pass only differs where erosion changed the ground.
+ */
+const finalClimateStage: Stage = { ...climateStage, label: 'Final climate' };
 
 /** The stages in order. */
-export const STAGES: readonly Stage[] = [platesStage, reliefStage, climateStage];
+export const STAGES: readonly Stage[] = [platesStage, reliefStage, climateStage, erosionStage, finalClimateStage];
 
 /**
  * Runs every stage on a new planet and reports events as it goes. Synchronous:
@@ -41,7 +49,7 @@ export function runPipeline(input: Partial<Record<SettingName, unknown>>, emit: 
       },
     });
   });
-  emit({ layers: data.layers, type: 'done' });
+  emit({ lakes: data.lakes, layers: data.layers, type: 'done' });
   return data;
 }
 

@@ -34,10 +34,23 @@ export interface PlanetLayers {
   crustAge: Float32Array;
   /** `CRUST_OCEANIC` or `CRUST_CONTINENTAL`. */
   crust: Uint8Array;
-  /** Height above sea level in metres; negative under water. */
+  /**
+   * Water that drains through each cell, in square metres: the cell's own area plus everything that
+   * flows into it. On land only (0 in the sea). A lake's cells all hold the lake's total, own area
+   * and inflow.
+   */
+  drainageArea: Float32Array;
+  /** Height above sea level in metres; negative under water. Under a lake it is the ground, not the water. */
   elevation: Float32Array;
+  /** Id (from 1) of the lake covering the cell, 0 when there is none. Ids index `PlanetData.lakes`. */
+  lake: Uint32Array;
   /** Plate id of the cell. */
   plate: Uint8Array;
+  /**
+   * The edge neighbour a land cell drains to, always strictly lower. -1 for sea cells, for the cells of
+   * a lake (they drain through the lake's outlet) and for the cell where the water of a planet without ocean ends.
+   */
+  receiver: Int32Array;
   /** Precipitation in millimetres per month, averaged over the season around the June and the December solstice. */
   precipitationDecember: Float32Array;
   precipitationJune: Float32Array;
@@ -79,27 +92,48 @@ export const LAYER_NAMES: readonly LayerName[] = [
   'windNorthJune',
   'windEastDecember',
   'windNorthDecember',
+  'receiver',
+  'drainageArea',
+  'lake',
 ];
+
+/** A lake: a depression the water fills up to its spill height, `level`. */
+export interface Lake {
+  /** The id in the `lake` layer, from 1. */
+  id: number;
+  /** Surface of the lake in square metres: the area of its cells. */
+  area: number;
+  /** Height of the water surface in metres above sea level: where the lake spills over its rim. */
+  level: number;
+  /** The land cell just outside the lake over which it spills, where the water carries on downstream; -1 for a lake without outlet. */
+  outlet: number;
+}
 
 /** The generated planet: one typed array per layer, one value per grid cell. */
 export interface PlanetData {
   readonly grid: CubeSphereGrid;
   readonly layers: PlanetLayers;
+  /** The lakes in id order: the lake with id `k` is `lakes[k - 1]`. */
+  lakes: Lake[];
 }
 
 export function createPlanetData(grid: CubeSphereGrid): PlanetData {
   const count = grid.cellCount;
   return {
     grid,
+    lakes: [],
     layers: {
       boundary: new Uint8Array(count),
       boundaryDistance: new Float32Array(count),
       crust: new Uint8Array(count),
       crustAge: new Float32Array(count),
+      drainageArea: new Float32Array(count),
       elevation: new Float32Array(count),
+      lake: new Uint32Array(count),
       plate: new Uint8Array(count),
       precipitationDecember: new Float32Array(count),
       precipitationJune: new Float32Array(count),
+      receiver: new Int32Array(count),
       temperatureDecember: new Float32Array(count),
       temperatureJune: new Float32Array(count),
       uplift: new Float32Array(count),
@@ -122,9 +156,10 @@ export function copyLayers(data: PlanetData, names: readonly LayerName[]): Parti
   return copy;
 }
 
-/** One hash over every layer: equal exactly when the planets are byte-identical. */
-export function hashPlanetLayers(layers: PlanetLayers): string {
+/** One hash over every layer and the lakes table: equal exactly when the planets are byte-identical. */
+export function hashPlanetLayers(layers: PlanetLayers, lakes: readonly Lake[]): string {
   const parts = LAYER_NAMES.map(name => `${name}:${hashLayer(layers[name])}`);
+  parts.push(`lakes:${hashLayer(new TextEncoder().encode(JSON.stringify(lakes)))}`);
   return hashLayer(new TextEncoder().encode(parts.join('|')));
 }
 

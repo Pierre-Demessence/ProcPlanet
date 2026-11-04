@@ -33,7 +33,8 @@ let url: UrlStore;
 
 /** The hash the generator gives on the main thread, to compare with what the worker delivered. */
 function expectedHash(settings: Partial<PlanetSettings>): string {
-  return hashPlanetLayers(generatePlanet({ resolution: 32, ...settings }).layers);
+  const data = generatePlanet({ resolution: 32, ...settings });
+  return hashPlanetLayers(data.layers, data.lakes);
 }
 
 async function mount(seed = 1, loop = false, panel = false, extra: Partial<AppOptions> = {}): Promise<App> {
@@ -365,7 +366,8 @@ describe('generation', () => {
     mounted.applySettings({ resolution: 64 });
     await mounted.whenIdle();
     expect(mounted.grid.resolution).toBe(64);
-    expect(mounted.dataHash).toBe(hashPlanetLayers(generatePlanet({ resolution: 64, seed: 2 }).layers));
+    const expected = generatePlanet({ resolution: 64, seed: 2 });
+    expect(mounted.dataHash).toBe(hashPlanetLayers(expected.layers, expected.lakes));
     const frame = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 128);
     expect(luminanceSpread(frame)).toBeGreaterThan(5);
     expect(errors).toEqual([]);
@@ -377,7 +379,7 @@ describe('generation', () => {
     const modes = spyOnMapModes(mounted);
     mounted.applySettings({ seed: 2 });
     await mounted.whenIdle();
-    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'grid']);
+    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'elevation', 'precipitation', 'grid']);
   });
 
   it('applies only the final result when watching is off (AC4)', async () => {

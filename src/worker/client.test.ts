@@ -27,7 +27,7 @@ function setup(): { client: GenerationClient; errors: string[]; events: Pipeline
 }
 
 const progress: PipelineEvent = { fraction: 0.5, stage: 'relief', type: 'progress' };
-const done: PipelineEvent = { layers: { elevation: new Float32Array(1) } as PlanetLayers, type: 'done' };
+const done: PipelineEvent = { lakes: [], layers: { elevation: new Float32Array(1) } as PlanetLayers, type: 'done' };
 
 describe('generationClient', () => {
   it('sends the settings to a new worker and forwards its events', () => {

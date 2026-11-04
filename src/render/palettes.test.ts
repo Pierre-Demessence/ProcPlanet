@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BOUNDARY_NONE, UNASSIGNED_PLATE } from '@/planet/planet-data';
 
 import { MAP_MODES } from './globe';
-import { BOUNDARY_STYLES, dashIsOn, dashPeriod, legendFor, lightnessOf, plateTintRgb, PRECIPITATION_RAMP, rampRgb, TEMPERATURE_RAMP, WIND_RAMP } from './palettes';
+import { BOUNDARY_STYLES, dashIsOn, dashPeriod, DRAINAGE_RAMP, legendFor, lightnessOf, plateTintRgb, PRECIPITATION_RAMP, rampRgb, TEMPERATURE_RAMP, WIND_RAMP } from './palettes';
 
 describe('legends (AC15)', () => {
   it('give every map mode a title and a label for every colour and line', () => {
@@ -84,6 +84,13 @@ describe('climate ramps', () => {
   it('darken steadily with precipitation and wind speed, so no reading rests on hue alone', () => {
     expect(increasing(lightness(PRECIPITATION_RAMP).reverse())).toBe(true);
     expect(increasing(lightness(WIND_RAMP).reverse())).toBe(true);
+  });
+
+  it('darken steadily with drainage area, from a hillside to a continental basin', () => {
+    expect(increasing(lightness(DRAINAGE_RAMP).reverse())).toBe(true);
+    const legend = legendFor('drainage');
+    expect(legend.title).toBe('Drainage area');
+    expect(legend.entries.filter(entry => /km²/.test(entry.label))).toHaveLength(DRAINAGE_RAMP.length);
   });
 
   it('brighten from cold to freezing and darken again towards heat, in the temperature ramp', () => {

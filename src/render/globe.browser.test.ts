@@ -337,3 +337,36 @@ describe('climate modes', () => {
     expect(worst).toBeLessThan(4);
   });
 });
+
+describe('drainage mode', () => {
+  const centre = async (from: [number, number, number]): Promise<number[]> => {
+    const frame = await readFrame(handle.renderer, globe.scene, cameraFrom(...from), SIZE);
+    const at = ((SIZE / 2) * frame.width + SIZE / 2) * 4;
+    return [frame.pixels[at]!, frame.pixels[at + 1]!, frame.pixels[at + 2]!];
+  };
+  const brightness = (rgb: number[]): number => rgb[0]! + rgb[1]! + rgb[2]!;
+
+  /** Flat land whose eastern hemisphere drains a continental basin and whose western one a hillside, with sea at the south pole. */
+  function drainageWorld(): void {
+    const area = Float32Array.from({ length: grid.cellCount }, (_, cell) => grid.cellDirection(cell).x > 0 ? 2e13 : 5e8);
+    const elevation = Float32Array.from({ length: grid.cellCount }, (_, cell) => grid.cellDirection(cell).y < -0.9 ? -500 : 100);
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      if (elevation[cell]! < 0)
+        area[cell] = 0;
+    }
+    globe.setLayers({ drainageArea: area, elevation });
+    globe.setLighting('even');
+    globe.setMapMode('drainage');
+  }
+
+  it('draws a bigger basin darker than a hillside, and the sea in the ocean colours (AC11)', async () => {
+    drainageWorld();
+    const basin = await centre([1, 0, 0]);
+    const hillside = await centre([-1, 0, 0]);
+    expect(brightness(basin)).toBeLessThan(brightness(hillside) * 0.5);
+    // The sea is blue, not on the land ramp.
+    const sea = await centre([0, -1, 0]);
+    expect(sea[2]).toBeGreaterThan(sea[0]!);
+    expect(sea).not.toEqual(hillside);
+  });
+});

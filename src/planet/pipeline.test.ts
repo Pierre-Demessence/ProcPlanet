@@ -19,21 +19,27 @@ describe('determinism (AC2)', () => {
       const b = generatePlanet(small(seed));
       for (const name of LAYER_NAMES)
         expect(new Uint8Array(a.layers[name].buffer)).toEqual(new Uint8Array(b.layers[name].buffer));
-      expect(hashPlanetLayers(a.layers)).toBe(hashPlanetLayers(b.layers));
+      expect(hashPlanetLayers(a.layers, a.lakes)).toBe(hashPlanetLayers(b.layers, b.lakes));
+      expect(a.lakes).toEqual(b.lakes);
     }
   });
 
   it('gives another planet for another seed or another setting', () => {
-    const hashes = new Set(SEEDS.map(seed => hashPlanetLayers(generatePlanet(small(seed)).layers)));
+    const hashOf = (settings: Parameters<typeof generatePlanet>[0]): string => {
+      const data = generatePlanet(settings);
+      return hashPlanetLayers(data.layers, data.lakes);
+    };
+    const hashes = new Set(SEEDS.map(seed => hashOf(small(seed))));
     expect(hashes.size).toBe(SEEDS.length);
-    expect(hashPlanetLayers(generatePlanet(small(1, 60)).layers)).not.toBe(hashPlanetLayers(generatePlanet(small(1, 70)).layers));
+    expect(hashOf(small(1, 60))).not.toBe(hashOf(small(1, 70)));
   });
 
   it('does not depend on whether anyone listens to the events', () => {
     const events: PipelineEvent[] = [];
     const watched = runPipeline(small(7), event => events.push(event));
     expect(events.length).toBeGreaterThan(0);
-    expect(hashPlanetLayers(watched.layers)).toBe(hashPlanetLayers(generatePlanet(small(7)).layers));
+    const silent = generatePlanet(small(7));
+    expect(hashPlanetLayers(watched.layers, watched.lakes)).toBe(hashPlanetLayers(silent.layers, silent.lakes));
   });
 
   it('clamps settings it is given', () => {
@@ -81,7 +87,7 @@ describe('events', () => {
   it('run in order: each stage starts, reports snapshots and progress, and the run ends with done', () => {
     const events = collect();
     expect(events[0]).toMatchObject({ count: STAGES.length, index: 0, stage: 'plates', type: 'stage-start' });
-    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief', 'climate']);
+    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief', 'climate', 'erosion', 'climate']);
     expect(events.at(-1)?.type).toBe('done');
     expect(events.filter(event => event.type === 'done')).toHaveLength(1);
     const startAt = events.findIndex(event => event.type === 'stage-start');

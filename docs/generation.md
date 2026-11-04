@@ -1,6 +1,6 @@
 # Generation
 
-How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does. Later stages (erosion, water, biomes) add their sections as they land.
+How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does. Later stages (water, biomes) add their sections as they land.
 
 A run is a list of stages, each reading the layers before it and writing its own (`pipeline.ts`). Each stage draws from its own random stream, seeded by hashing the planet seed with the stage name, so tuning one stage never reshuffles another. Distances are in metres along the surface, speeds in centimetres per year, heights in metres.
 
@@ -58,3 +58,19 @@ The moisture sweep runs on a coarser grid, at most 64 cells per face edge (`CLIM
 While watching, the stage emits the temperature and wind first, then the rain filling in over five snapshots.
 
 Layers written: `temperatureJune`, `temperatureDecember` (°C), `precipitationJune`, `precipitationDecember` (mm per month), `windEastJune`, `windNorthJune`, `windEastDecember`, `windNorthDecember` (m/s towards the east and the north). The map modes show the shown season's value, or for the yearly mean the mean of the two (for the wind, the mean of the two vectors).
+
+## Erosion and drainage
+
+Rain gathers into rivers, and rivers grind down the ground they cross, fastest where they are large and steep. The erosion stage (`stages/erosion.ts`, with `drainage.ts`) runs that on the uplifted relief, so mountains come out carved into branching valleys and the lowlands wear down. The climate runs twice around it: the first pass weights the water, and a final pass (`Final climate`, the same stage on the same random stream) works on the eroded ground, so rain shadows follow the ranges that are left.
+
+1. **The drainage graph.** Every land cell drains to one of its four edge neighbours, never a diagonal one, so a river step always crosses a shared cell edge. The graph is a Priority-Flood: the land is flooded from the sea upwards, always taking the lowest cell waiting, and each cell is reached from a neighbour that was reached before it, its parent. Following parents always ends in the sea; on a planet without ocean the flood starts from the lowest cell instead.
+2. **Depressions.** A cell reached at a higher level than its own ground sits in a depression, and that level is where the water would stand before spilling over the rim. Touching cells share one level. A depression at least 25 m deep (`MIN_LAKE_DEPTH_M`) becomes a lake: its cells keep their real ground in `elevation`, the `lake` layer holds its id, and the lakes table records the level, the area and the outlet, the rim cell at the lake's level over which it spills. Every shallower depression and every flat is raised to a slope of 1 cm per step along the flood (`FLAT_SLOPE_M`, above the Float32 spacing at any height), so each land cell outside a lake has a strictly lower receiver, also once stored. On a planet without ocean the lowest cell is a lake without outlet.
+3. **Stream-power erosion.** Each of 40 steps lowers every land cell towards the cell it drains to: the share of the height difference it sheds grows with the square root of the water passing through and falls with the distance (exponents 1/2 and 1), solved implicitly from the sea upwards so a large step stays stable. The water is the area drained, each cell weighted by its annual rain against the land's mean (between 0.15 and 3 times). Sea level is the base of every river, whatever the depth of the sea beside it, so land never sinks below it and the ocean coverage is kept. Cells under a lake do not erode, and a river entering a lake grades to the lake's level. Tectonic uplift keeps acting: a fifth of the uplift layer is added again over the run, which keeps ranges from wearing flat. The drainage graph is recomputed every 5 steps so rivers find new courses and shallow hollows fill.
+4. **Thermal smoothing.** Three passes slump slopes steeper than 0.035 (rise over run) between land cells, softening cliffs the noise leaves.
+5. **Settling.** After the last change to the ground, one more flood sets the lakes and the slopes for good, then the layers are written.
+
+While watching, the stage shows the elevation every 8 steps, then the final elevation with the drainage area.
+
+Layers written (besides `elevation`, which now holds the eroded ground): `receiver` (the cell each land cell outside a lake drains to; -1 for the sea, for lake cells and for the end of the water on a planet without ocean), `drainageArea` (m² that drain through each land cell, 0 in the sea), `lake` (lake id, 0 outside lakes). A lake passes its own area and its inflow on as one total to its outlet cell, and all its cells show that total in `drainageArea`. The lakes table (`PlanetData.lakes`: id, level, area, outlet) travels with the layers and is part of the data hash. The area drained at the river mouths, plus that of lakes without outlet, equals the area of all the land.
+
+The drainage mode draws the area on a log scale (1,000 km² to 10 million km²) over the land, and the sea in the elevation colours.

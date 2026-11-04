@@ -104,3 +104,23 @@ describe('climate in the readout (AC11, AC15)', () => {
     expect(describeWind({ east: 0.1, north: -0.1 })).toBe('calm');
   });
 });
+
+describe('drainage in the readout (AC11)', () => {
+  const count = grid.cellCount;
+  const here = { x: 0.3, y: 0.4, z: 0.8 };
+
+  it('names the area that drains through a land cell and says when it lies under a lake', () => {
+    const text = formatReadout(grid, readoutAt(grid, here, {
+      drainageArea: new Float32Array(count).fill(1.234e11),
+      lake: new Uint32Array(count).fill(2),
+    }));
+    expect(text).toContain('Drains 120,000 km²');
+    expect(text).toContain('Under a lake');
+  });
+
+  it('says nothing for the sea', () => {
+    const text = formatReadout(grid, readoutAt(grid, here, { drainageArea: new Float32Array(count), lake: new Uint32Array(count) }));
+    expect(text).not.toContain('Drains');
+    expect(text).not.toContain('lake');
+  });
+});

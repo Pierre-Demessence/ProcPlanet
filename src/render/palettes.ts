@@ -60,6 +60,18 @@ export const WIND_RAMP: readonly RampStop[] = [
   { color: 0x331A5E, value: 12 },
 ];
 
+/**
+ * Drainage area as the base-10 logarithm of square kilometres: pale for a hillside to dark blue for the
+ * basin of a great river. The area spans five orders of magnitude, hence the log scale.
+ */
+export const DRAINAGE_RAMP: readonly RampStop[] = [
+  { color: 0xF3EBCB, value: 3 },
+  { color: 0xB4D6A4, value: 4 },
+  { color: 0x4FA9B0, value: 5 },
+  { color: 0x2B63A3, value: 6 },
+  { color: 0x141F55, value: 7 },
+];
+
 /** The colour of a ramp at a value (clamped to the ramp's ends), as red, green and blue in 0 to 255. */
 export function rampRgb(ramp: readonly RampStop[], value: number): [number, number, number] {
   const last = ramp.length - 1;
@@ -187,6 +199,7 @@ const SEASON_TITLES: Readonly<Record<Season, string>> = {
 /** Temperature legend: each stop of the ramp with its value in words. */
 const TEMPERATURE_LABELS = ['-40 °C or colder', '-20 °C: bitter cold', '0 °C: freezing', '10 °C: cool', '20 °C: warm', '30 °C: hot', '40 °C or hotter'];
 const PRECIPITATION_LABELS = ['0 mm per month: dry', '10 mm: very dry', '30 mm: dry', '70 mm: moderate', '150 mm: wet', '300 mm or more: soaked'];
+const DRAINAGE_LABELS = ['1,000 km² or less: a hillside', '10,000 km²: a stream', '100,000 km²: a river', '1 million km²: a great river', '10 million km² or more: a continental basin'];
 const WIND_LABELS = ['0 m/s: calm', '3 m/s: light breeze', '6 m/s: fresh breeze', '9 m/s: strong wind', '12 m/s or more: gale'];
 
 function rampEntries(ramp: readonly RampStop[], labels: readonly string[]): LegendEntry[] {
@@ -194,6 +207,13 @@ function rampEntries(ramp: readonly RampStop[], labels: readonly string[]): Lege
 }
 
 const LEGENDS: Readonly<Record<MapMode, Legend>> = {
+  drainage: {
+    entries: [
+      ...rampEntries(DRAINAGE_RAMP, DRAINAGE_LABELS),
+      { label: 'Ocean colours: the sea, drained by nothing', swatch: css(ELEVATION_PALETTE.shallowOcean) },
+    ],
+    title: 'Drainage area',
+  },
   elevation: {
     entries: [
       { label: 'Deep ocean (about 5 km down)', swatch: css(ELEVATION_PALETTE.deepOcean) },

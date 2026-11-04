@@ -9,8 +9,12 @@ import { BOUNDARY_STYLES } from '@/render/palettes';
 export interface ReadoutValues {
   boundary?: number;
   crust?: number;
+  /** Square metres that drain through the cell; 0 in the sea. */
+  drainageArea?: number;
   /** Metres above (or, negative, below) sea level. */
   elevation?: number;
+  /** Id of the lake over the cell; 0 when there is none. */
+  lake?: number;
   plate?: number;
   /** Millimetres per month. */
   precipitation?: Seasonal<number>;
@@ -46,6 +50,10 @@ export function readoutAt(grid: CubeSphereGrid, direction: Vec3, layers: Partial
   const values: ReadoutValues = {};
   if (layers.elevation)
     values.elevation = layers.elevation[cell];
+  if (layers.drainageArea)
+    values.drainageArea = layers.drainageArea[cell];
+  if (layers.lake)
+    values.lake = layers.lake[cell];
   if (layers.plate)
     values.plate = layers.plate[cell];
   if (layers.crust)
@@ -80,6 +88,13 @@ export function describeWind(wind: WindVector): string {
   return `${speed.toFixed(1)} m/s from the ${point}`;
 }
 
+/** An area in square metres as words, in square kilometres to two significant figures. */
+function formatArea(squareMetres: number): string {
+  const km2 = squareMetres / 1e6;
+  const rounded = km2 >= 100 ? Number(km2.toPrecision(2)) : Math.round(km2);
+  return `${rounded.toLocaleString('en-US')} km²`;
+}
+
 /** The layer values as words, so no meaning rests on a colour. */
 function formatValues(values: ReadoutValues): string[] {
   const parts: string[] = [];
@@ -101,6 +116,10 @@ function formatValues(values: ReadoutValues): string[] {
     const { december, june } = values.precipitation;
     parts.push(`Precipitation ${Math.round(june)} mm/month in June, ${Math.round(december)} in December (${Math.round((june + december) * 6)} mm a year)`);
   }
+  if (values.lake !== undefined && values.lake > 0)
+    parts.push('Under a lake');
+  if (values.drainageArea !== undefined && values.drainageArea > 0)
+    parts.push(`Drains ${formatArea(values.drainageArea)}`);
   if (values.wind)
     parts.push(`Wind ${describeWind(values.wind.june)} in June, ${describeWind(values.wind.december)} in December`);
   return parts;

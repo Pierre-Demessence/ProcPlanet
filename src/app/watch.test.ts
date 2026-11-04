@@ -18,7 +18,7 @@ function snap(stage: Stage, value: number): WatchEvent<Stage> {
   return { layers: { elevation: new Float32Array([value]) }, stage, type: 'snapshot' };
 }
 
-const done: WatchEvent<Stage> = { layers: finalLayers, type: 'done' };
+const done: WatchEvent<Stage> = { lakes: [], layers: finalLayers, type: 'done' };
 
 /** A director that logs its actions as short strings. */
 function setup(minMs: number): { director: WatchDirector<Stage>; log: string[] } {

@@ -21,6 +21,7 @@ import {
   BOUNDARY_LINE_COLOR,
   BOUNDARY_STYLES,
   dashPeriod,
+  DRAINAGE_RAMP,
   ELEVATION_PALETTE,
   FACE_TINTS,
   OCEANIC_CRUST_SHADE,
@@ -32,7 +33,7 @@ import {
 import { buildPlateArrows } from './plate-arrows';
 import { buildWindArrows } from './wind-arrows';
 
-export type MapMode = 'elevation' | 'grid' | 'plates' | 'precipitation' | 'temperature' | 'wind';
+export type MapMode = 'drainage' | 'elevation' | 'grid' | 'plates' | 'precipitation' | 'temperature' | 'wind';
 export type Lighting = 'even' | 'sun';
 /** The seasons the climate modes show: around the June solstice, the December one, or the mean of both. */
 export type Season = 'annual' | 'december' | 'june';
@@ -44,6 +45,7 @@ export const MAP_MODES: readonly { id: MapMode; label: string }[] = [
   { id: 'temperature', label: 'Temperature' },
   { id: 'precipitation', label: 'Precipitation' },
   { id: 'wind', label: 'Wind' },
+  { id: 'drainage', label: 'Drainage' },
 ];
 
 export const SEASONS: readonly { id: Season; label: string }[] = [
@@ -69,7 +71,7 @@ const NIGHT_AMBIENT = 0.12;
 /** Brightness of flat ground under even lighting. */
 const EVEN_BASE = 0.9;
 
-const MODE_IDS: Record<MapMode, number> = { elevation: 1, grid: 0, plates: 2, precipitation: 4, temperature: 3, wind: 5 };
+const MODE_IDS: Record<MapMode, number> = { drainage: 6, elevation: 1, grid: 0, plates: 2, precipitation: 4, temperature: 3, wind: 5 };
 
 /** Arrows are drawn as a wide light outline under a darker copy, just above the surface. */
 const ARROW_LAYERS = [
@@ -131,6 +133,7 @@ export class Globe {
   private readonly textures: DataTexture[] = [];
   private readonly climate: Record<ClimateLayer, Float32Array | null> = emptyClimate();
   private readonly climateTextures: DataTexture[] = [];
+  private readonly drainageTextures: DataTexture[] = [];
   private season: Season = 'annual';
   private readonly windArrowMeshes: Mesh[] = [];
   private readonly windTextures: DataTexture[] = [];
@@ -227,6 +230,8 @@ export class Globe {
       else
         climateChanged = true;
     }
+    if (layers.drainageArea)
+      this.setDrainage(layers.drainageArea);
     if (climateChanged)
       this.uploadFourLayers(this.climateTextures, ['temperatureJune', 'temperatureDecember', 'precipitationJune', 'precipitationDecember']);
     if (windChanged) {
@@ -252,6 +257,18 @@ export class Globe {
       for (let k = 0; k < texels.length; k++)
         half[k] = DataUtils.toHalfFloat(texels[k]!);
       this.textures[face]!.needsUpdate = true;
+    }
+  }
+
+  /** Uploads the drainage area (m², 0 in the sea) as its logarithm in square kilometres, -1 in the sea. */
+  private setDrainage(area: Float32Array): void {
+    const logs = Float32Array.from(area, square => square > 0 ? Math.log10(Math.max(1, square / 1e6)) : -1);
+    for (let face = 0; face < FACE_COUNT; face++) {
+      const texels = buildBorderedFace(this.grid, face, logs);
+      const half = this.drainageTextures[face]!.image.data as Uint16Array;
+      for (let k = 0; k < texels.length; k++)
+        half[k] = DataUtils.toHalfFloat(texels[k]!);
+      this.drainageTextures[face]!.needsUpdate = true;
     }
   }
 
@@ -310,6 +327,15 @@ export class Globe {
       tectonics.needsUpdate = true;
       this.tectonicTextures.push(tectonics);
 
+      // Drainage area, read cell by cell: blending a river with its neighbours would invent areas.
+      const drainage = new DataTexture(new Uint16Array(side * side), side, side, RedFormat, HalfFloatType);
+      drainage.magFilter = NearestFilter;
+      drainage.minFilter = NearestFilter;
+      drainage.generateMipmaps = false;
+      (drainage.image.data as Uint16Array).fill(DataUtils.toHalfFloat(-1));
+      drainage.needsUpdate = true;
+      this.drainageTextures.push(drainage);
+
       // Temperature and precipitation, and wind, of both seasons: four half-float channels each.
       for (const textures of [this.climateTextures, this.windTextures]) {
         const texels = new DataTexture(new Uint16Array(side * side * 4), side, side, RGBAFormat, HalfFloatType);
@@ -321,7 +347,7 @@ export class Globe {
       }
 
       const material = new MeshBasicNodeMaterial();
-      material.colorNode = faceColor(face, data, tectonics, this.climateTextures[face]!, this.windTextures[face]!, this.grid.resolution, this.shared);
+      material.colorNode = faceColor(face, data, tectonics, this.climateTextures[face]!, this.windTextures[face]!, drainage, this.grid.resolution, this.shared);
       material.positionNode = displacedPosition(data, this.grid.resolution, this.shared);
       this.materials.push(material);
       this.meshes[face]!.material = material;
@@ -331,13 +357,14 @@ export class Globe {
   private disposeFaceMaterials(): void {
     for (const material of this.materials)
       material.dispose();
-    for (const data of [...this.textures, ...this.tectonicTextures, ...this.climateTextures, ...this.windTextures])
+    for (const data of [...this.textures, ...this.tectonicTextures, ...this.climateTextures, ...this.windTextures, ...this.drainageTextures])
       data.dispose();
     this.materials.length = 0;
     this.textures.length = 0;
     this.tectonicTextures.length = 0;
     this.climateTextures.length = 0;
     this.windTextures.length = 0;
+    this.drainageTextures.length = 0;
   }
 
   /** The wind of the shown season: the weighted mean of the June and the December wind. */
@@ -468,7 +495,7 @@ function displacedPosition(data: DataTexture, resolution: number, shared: Shared
 }
 
 /** The TSL colour of one face: base colour of the active map mode times the active lighting. */
-function faceColor(face: number, data: DataTexture, tectonics: DataTexture, climate: DataTexture, wind: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+function faceColor(face: number, data: DataTexture, tectonics: DataTexture, climate: DataTexture, wind: DataTexture, drainage: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
   return Fn(() => {
     const normal = normalize(positionLocal);
     const st = uv();
@@ -554,6 +581,10 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, clim
     const windN = seasonal(windTexel.g, windTexel.a);
     const windColor = rampNode(WIND_RAMP, windE.mul(windE).add(windN.mul(windN)).sqrt());
 
+    // Drainage: land by the logarithm of the area that drains through it, the sea as in the elevation mode.
+    const drained = texture(drainage, texel(s, t)).r;
+    const drainageColor = select(drained.lessThan(0), ocean, rampNode(DRAINAGE_RAMP, drained));
+
     const base = select(
       isElevation,
       elevationColor,
@@ -563,7 +594,7 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, clim
         select(
           shared.mode.equal(MODE_IDS.temperature),
           temperatureColor,
-          select(shared.mode.equal(MODE_IDS.precipitation), precipitationColor, select(shared.mode.equal(MODE_IDS.wind), windColor, gridColor)),
+          select(shared.mode.equal(MODE_IDS.precipitation), precipitationColor, select(shared.mode.equal(MODE_IDS.wind), windColor, select(shared.mode.equal(MODE_IDS.drainage), drainageColor, gridColor))),
         ),
       ),
     );
