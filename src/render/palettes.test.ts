@@ -33,6 +33,16 @@ describe('legends (AC15)', () => {
     for (const word of ['deep ocean', 'shallow ocean', 'lowland', 'highland', 'snow'])
       expect(labels.some(label => label.includes(word)), word).toBe(true);
   });
+
+  it('name the water and ice of the elevation mode: lakes, rivers as a line, ice, sea ice and salt flats', () => {
+    const entries = legendFor('elevation').entries;
+    for (const word of ['lake', 'ice sheet or glacier', 'sea ice', 'salt flat'])
+      expect(entries.some(entry => entry.swatch !== undefined && entry.label.toLowerCase().includes(word)), word).toBe(true);
+    // A river is told by its line, not by a colour.
+    expect(entries.some(entry => entry.dash !== undefined && /river/i.test(entry.label))).toBe(true);
+    const swatches = entries.flatMap(entry => entry.swatch === undefined ? [] : [entry.swatch]);
+    expect(new Set(swatches).size).toBe(swatches.length);
+  });
 });
 
 describe('boundary line styles', () => {

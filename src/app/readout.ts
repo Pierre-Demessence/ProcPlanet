@@ -2,13 +2,16 @@ import type { CubeSphereGrid, Vec3 } from '@/planet/grid';
 import type { PlanetLayers } from '@/planet/planet-data';
 
 import { directionToLatLon, FACE_NAMES } from '@/planet/grid';
-import { BOUNDARY_NONE, CRUST_CONTINENTAL, UNASSIGNED_PLATE } from '@/planet/planet-data';
+import { BOUNDARY_NONE, CRUST_CONTINENTAL, SURFACE_GLACIER, SURFACE_ICE_SHEET, SURFACE_NONE, SURFACE_SALT_FLAT, SURFACE_SEA_ICE, SURFACE_WETLAND, UNASSIGNED_PLATE } from '@/planet/planet-data';
+import { RIVER_MIN_DISCHARGE } from '@/planet/rivers';
 import { BOUNDARY_STYLES } from '@/render/palettes';
 
 /** The layer values under a point, for the layers the planet has so far. */
 export interface ReadoutValues {
   boundary?: number;
   crust?: number;
+  /** Cubic metres per second leaving the cell downstream; 0 in the sea. */
+  discharge?: number;
   /** Square metres that drain through the cell; 0 in the sea. */
   drainageArea?: number;
   /** Metres above (or, negative, below) sea level. */
@@ -16,6 +19,8 @@ export interface ReadoutValues {
   /** Id of the lake over the cell; 0 when there is none. */
   lake?: number;
   plate?: number;
+  /** Special ground and water cover (`SURFACE_*`). */
+  surface?: number;
   /** Millimetres per month. */
   precipitation?: Seasonal<number>;
   /** Degrees Celsius. */
@@ -54,6 +59,10 @@ export function readoutAt(grid: CubeSphereGrid, direction: Vec3, layers: Partial
     values.drainageArea = layers.drainageArea[cell];
   if (layers.lake)
     values.lake = layers.lake[cell];
+  if (layers.discharge)
+    values.discharge = layers.discharge[cell];
+  if (layers.surface)
+    values.surface = layers.surface[cell];
   if (layers.plate)
     values.plate = layers.plate[cell];
   if (layers.crust)
@@ -95,6 +104,19 @@ function formatArea(squareMetres: number): string {
   return `${rounded.toLocaleString('en-US')} km²`;
 }
 
+const SURFACE_NAMES: Readonly<Record<number, string>> = {
+  [SURFACE_GLACIER]: 'Glacier',
+  [SURFACE_ICE_SHEET]: 'Ice sheet',
+  [SURFACE_SALT_FLAT]: 'Salt flat',
+  [SURFACE_SEA_ICE]: 'Sea ice',
+  [SURFACE_WETLAND]: 'Wetland',
+};
+
+/** A discharge in cubic metres per second as words, to two significant figures. */
+function formatDischarge(discharge: number): string {
+  return `${Number(discharge.toPrecision(2)).toLocaleString('en-US')} m³/s`;
+}
+
 /** The layer values as words, so no meaning rests on a colour. */
 function formatValues(values: ReadoutValues): string[] {
   const parts: string[] = [];
@@ -118,6 +140,10 @@ function formatValues(values: ReadoutValues): string[] {
   }
   if (values.lake !== undefined && values.lake > 0)
     parts.push('Under a lake');
+  if (values.surface !== undefined && values.surface !== SURFACE_NONE && values.surface in SURFACE_NAMES)
+    parts.push(SURFACE_NAMES[values.surface]!);
+  if (values.discharge !== undefined && values.discharge >= RIVER_MIN_DISCHARGE && (values.lake ?? 0) === 0)
+    parts.push(`River carrying ${formatDischarge(values.discharge)}`);
   if (values.drainageArea !== undefined && values.drainageArea > 0)
     parts.push(`Drains ${formatArea(values.drainageArea)}`);
   if (values.wind)

@@ -21,6 +21,15 @@ export const ELEVATION_PALETTE = {
   snow: 0xF2F4F6,
 };
 
+/** Water and ice in the elevation mode, over the ground colours. */
+export const WATER_PALETTE = {
+  ice: 0xDCEEFB,
+  lake: 0x5FC4E0,
+  river: 0x2A6FB5,
+  saltFlat: 0xE9DEC6,
+  seaIce: 0xC3DAE8,
+};
+
 export interface RampStop {
   color: number;
   value: number;
@@ -221,6 +230,11 @@ const LEGENDS: Readonly<Record<MapMode, Legend>> = {
       { label: 'Lowland (from sea level)', swatch: css(ELEVATION_PALETTE.lowland) },
       { label: 'Highland (about 3 km)', swatch: css(ELEVATION_PALETTE.highland) },
       { label: 'Snow-capped peaks (above 4 km)', swatch: css(ELEVATION_PALETTE.snow) },
+      { label: 'Lake', swatch: css(WATER_PALETTE.lake) },
+      { dash: [3], label: 'River (a wider line carries more water)' },
+      { label: 'Ice sheet or glacier (land frozen all year)', swatch: css(WATER_PALETTE.ice) },
+      { label: 'Sea ice (frozen sea)', swatch: css(WATER_PALETTE.seaIce) },
+      { label: 'Salt flat (dried-out lake bed)', swatch: css(WATER_PALETTE.saltFlat) },
     ],
     title: 'Elevation',
   },

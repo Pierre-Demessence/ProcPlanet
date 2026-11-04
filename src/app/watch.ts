@@ -8,6 +8,7 @@ export const STAGE_MAP_MODES: Readonly<Record<StageName, MapMode>> = {
   erosion: 'elevation',
   plates: 'plates',
   relief: 'elevation',
+  water: 'elevation',
 };
 
 /** How long each stage stays on screen while watching, so a fast stage can still be seen. */

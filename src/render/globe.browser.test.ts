@@ -370,3 +370,63 @@ describe('drainage mode', () => {
     expect(sea).not.toEqual(hillside);
   });
 });
+
+describe('water and ice in the elevation mode', () => {
+  const count = grid.cellCount;
+  type Pixels = Awaited<ReturnType<typeof readFrame>>;
+
+  const brightness = async (): Promise<number> => meanLuminance(await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE), SIZE / 2 - 6, SIZE / 2 - 6, 12, 12);
+  const differing = (a: Pixels, b: Pixels): number => a.pixels.reduce((sum, value, k) => sum + (Math.abs(value - b.pixels[k]!) > 30 ? 1 : 0), 0);
+
+  function flatWorld(metres: number, layers: Partial<Parameters<Globe['setLayers']>[0]> = {}): void {
+    globe.clearWater();
+    globe.setLayers({ elevation: new Float32Array(count).fill(metres), lake: new Uint32Array(count), surface: new Uint8Array(count), ...layers });
+    globe.setMapMode('elevation');
+    globe.setLighting('even');
+  }
+
+  it('shows ice on land and sea ice on the sea paler than the ground and water they cover', async () => {
+    flatWorld(200);
+    const ground = await brightness();
+    flatWorld(200, { surface: new Uint8Array(count).fill(1) });
+    expect(await brightness()).toBeGreaterThan(ground * 1.15);
+    flatWorld(-3000);
+    const sea = await brightness();
+    flatWorld(-3000, { surface: new Uint8Array(count).fill(3) });
+    expect(await brightness()).toBeGreaterThan(sea * 1.5);
+  });
+
+  it('colours a lake and a salt flat differently from the ground and from each other', async () => {
+    flatWorld(200);
+    const before = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE);
+    flatWorld(200, { lake: new Uint32Array(count).fill(1) });
+    const lake = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE);
+    flatWorld(200, { lake: new Uint32Array(count).fill(1), surface: new Uint8Array(count).fill(5) });
+    const salt = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE);
+    expect(differing(before, lake)).toBeGreaterThan(SIZE * SIZE / 4);
+    expect(differing(lake, salt)).toBeGreaterThan(SIZE * SIZE / 4);
+  });
+
+  it('draws rivers in the elevation mode only, and forgets them when cleared', async () => {
+    const size = 256;
+    const receiver = Int32Array.from({ length: count }, (_, cell) => grid.neighbor(cell, 0));
+    const rivers = (discharge: number): Partial<Parameters<Globe['setLayers']>[0]> => ({ discharge: new Float32Array(count).fill(discharge), receiver });
+    const frame = async (): Promise<Pixels> => readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), size);
+
+    flatWorld(100, rivers(0));
+    const dry = await frame();
+    flatWorld(100, rivers(1e5));
+    const wet = await frame();
+    expect(differing(dry, wet)).toBeGreaterThan(100);
+
+    globe.setMapMode('plates');
+    const hidden = await frame();
+    globe.setMapMode('elevation');
+    globe.clearWater();
+    globe.setLayers({ elevation: new Float32Array(count).fill(100) });
+    const cleared = await frame();
+    expect(differing(cleared, dry)).toBe(0);
+    globe.setMapMode('plates');
+    expect(differing(await frame(), hidden)).toBe(0);
+  });
+});

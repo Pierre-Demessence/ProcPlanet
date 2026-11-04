@@ -10,6 +10,7 @@ import { climateStage } from './stages/climate';
 import { erosionStage } from './stages/erosion';
 import { platesStage } from './stages/plates';
 import { reliefStage } from './stages/relief';
+import { waterStage } from './stages/water';
 
 /** What a run reports while it works. */
 export type PipelineEvent
@@ -27,7 +28,7 @@ export type PipelineEvent
 const finalClimateStage: Stage = { ...climateStage, label: 'Final climate' };
 
 /** The stages in order. */
-export const STAGES: readonly Stage[] = [platesStage, reliefStage, climateStage, erosionStage, finalClimateStage];
+export const STAGES: readonly Stage[] = [platesStage, reliefStage, climateStage, erosionStage, finalClimateStage, waterStage];
 
 /**
  * Runs every stage on a new planet and reports events as it goes. Synchronous:

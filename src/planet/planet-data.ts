@@ -24,6 +24,19 @@ export const BOUNDARY_RIFT = 5;
 /** Plates slide past each other: a fault with little relief. */
 export const BOUNDARY_TRANSFORM = 6;
 
+/** Special ground and water cover, the value of the `surface` layer. */
+export const SURFACE_NONE = 0;
+/** Land that stays below freezing all year over a large connected area. */
+export const SURFACE_ICE_SHEET = 1;
+/** Perennial ice on cold land in a small area, such as a mountain top. */
+export const SURFACE_GLACIER = 2;
+/** Sea cells that freeze over. */
+export const SURFACE_SEA_ICE = 3;
+/** Flat, wet, unfrozen land. */
+export const SURFACE_WETLAND = 4;
+/** The bed of a closed lake in a dry climate. */
+export const SURFACE_SALT_FLAT = 5;
+
 /** The type of every per-cell layer. Stages add their layers here and to `LAYER_NAMES`. */
 export interface PlanetLayers {
   /** Boundary type of the cell (`BOUNDARY_*`); `BOUNDARY_NONE` away from plate boundaries. */
@@ -34,6 +47,12 @@ export interface PlanetLayers {
   crustAge: Float32Array;
   /** `CRUST_OCEANIC` or `CRUST_CONTINENTAL`. */
   crust: Uint8Array;
+  /**
+   * Water that leaves the cell downstream, in cubic metres per second: the runoff of the cell and of
+   * everything that drains through it. On land only (0 in the sea). A lake's cells all hold what the
+   * lake passes on through its outlet, 0 for a closed lake.
+   */
+  discharge: Float32Array;
   /**
    * Water that drains through each cell, in square metres: the cell's own area plus everything that
    * flows into it. On land only (0 in the sea). A lake's cells all hold the lake's total, own area
@@ -46,6 +65,10 @@ export interface PlanetLayers {
   lake: Uint32Array;
   /** Plate id of the cell. */
   plate: Uint8Array;
+  /** Water the ground sheds instead of keeping, in millimetres a year: the yearly rain minus what evaporates. On land only (0 in the sea). */
+  runoff: Float32Array;
+  /** Special ground and water cover (`SURFACE_*`); `SURFACE_NONE` elsewhere. */
+  surface: Uint8Array;
   /**
    * The edge neighbour a land cell drains to, always strictly lower. -1 for sea cells, for the cells of
    * a lake (they drain through the lake's outlet) and for the cell where the water of a planet without ocean ends.
@@ -95,6 +118,9 @@ export const LAYER_NAMES: readonly LayerName[] = [
   'receiver',
   'drainageArea',
   'lake',
+  'runoff',
+  'discharge',
+  'surface',
 ];
 
 /** A lake: a depression the water fills up to its spill height, `level`. */
@@ -107,6 +133,11 @@ export interface Lake {
   level: number;
   /** The land cell just outside the lake over which it spills, where the water carries on downstream; -1 for a lake without outlet. */
   outlet: number;
+  /**
+   * Whether the lake keeps its water: it has no outlet (`outlet` is -1) because it never had one or
+   * because evaporation over its surface beats what flows in.
+   */
+  closed: boolean;
 }
 
 /** The generated planet: one typed array per layer, one value per grid cell. */
@@ -127,6 +158,7 @@ export function createPlanetData(grid: CubeSphereGrid): PlanetData {
       boundaryDistance: new Float32Array(count),
       crust: new Uint8Array(count),
       crustAge: new Float32Array(count),
+      discharge: new Float32Array(count),
       drainageArea: new Float32Array(count),
       elevation: new Float32Array(count),
       lake: new Uint32Array(count),
@@ -134,6 +166,8 @@ export function createPlanetData(grid: CubeSphereGrid): PlanetData {
       precipitationDecember: new Float32Array(count),
       precipitationJune: new Float32Array(count),
       receiver: new Int32Array(count),
+      runoff: new Float32Array(count),
+      surface: new Uint8Array(count),
       temperatureDecember: new Float32Array(count),
       temperatureJune: new Float32Array(count),
       uplift: new Float32Array(count),

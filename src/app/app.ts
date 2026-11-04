@@ -283,12 +283,13 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   let generating = false;
   let idleWaiters: (() => void)[] = [];
 
-  const display = (resolution: number, layers: Partial<PlanetLayers>): void => {
-    if (grid.resolution !== resolution) {
-      grid = new CubeSphereGrid(resolution);
+  const display = (planet: PlanetSettings, layers: Partial<PlanetLayers>): void => {
+    if (grid.resolution !== planet.resolution) {
+      grid = new CubeSphereGrid(planet.resolution);
       globe.setGrid(grid);
       shown = {};
     }
+    globe.setPlanetSeed(planet.seed);
     shown = { ...shown, ...layers };
     globe.setLayers(layers);
     globe.setVisible(true);
@@ -305,7 +306,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   };
 
   const finish = (planet: PlanetSettings, layers: PlanetLayers, lakes: readonly Lake[]): void => {
-    display(planet.resolution, layers);
+    display(planet, layers);
     showMode(state.mapMode);
     committed = { hash: hashPlanetLayers(layers, lakes), lakes, layers, settings: planet };
     container.dataset.hash = committed.hash;
@@ -320,7 +321,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     if (committed) {
       // Keep the previous planet, and show its settings again.
       settings = committed.settings;
-      display(settings.resolution, committed.layers);
+      display(settings, committed.layers);
       showMode(state.mapMode);
       if (url)
         writeSettings(url, settings);
@@ -340,12 +341,18 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     hud.showProgress('Starting', 0);
 
     const perform = (action: WatchAction): void => {
-      if (action.type === 'show-stage')
+      if (action.type === 'show-stage') {
+        // The first stage starts a new planet: the lakes, rivers and ice of the last one must not show through.
+        if (action.stage === 'plates')
+          globe.clearWater();
         showMode(STAGE_MAP_MODES[action.stage]);
-      else if (action.type === 'apply')
-        display(next.resolution, action.layers);
-      else
+      }
+      else if (action.type === 'apply') {
+        display(next, action.layers);
+      }
+      else {
         finish(next, action.layers, action.lakes);
+      }
     };
     const run = state.watching ? new WatchDirector(options.stageMinMs ?? STAGE_MIN_MS, perform) : null;
     director = run;

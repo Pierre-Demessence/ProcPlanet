@@ -190,7 +190,7 @@ export function settleDrainage(grid: CubeSphereGrid, elevation: Float32Array, mi
       continue;
     // The earliest cell of the lake the flood reached came in over the rim: its parent is the outlet.
     const id = lakes.length + 1;
-    lakes.push({ id, area, level: level[start]!, outlet: parent[first]! });
+    lakes.push({ area, closed: false, id, level: level[start]!, outlet: parent[first]! });
     for (let at = 0; at < size; at++)
       lake[members[at]!] = id;
   }
@@ -198,7 +198,7 @@ export function settleDrainage(grid: CubeSphereGrid, elevation: Float32Array, mi
   // The lowest cell of a planet without ocean is where the water ends.
   if (flood.count > 0 && elevation[order[0]!]! >= 0) {
     const sink = order[0]!;
-    lakes.push({ id: lakes.length + 1, area: grid.cellArea(sink) * squareMetres, level: elevation[sink]!, outlet: -1 });
+    lakes.push({ area: grid.cellArea(sink) * squareMetres, closed: true, id: lakes.length + 1, level: elevation[sink]!, outlet: -1 });
     lake[sink] = lakes.length;
   }
 

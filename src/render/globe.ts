@@ -11,7 +11,8 @@ import type { PlanetLayers } from '@/planet/planet-data';
 
 import { EARTH_RADIUS_M } from '@/planet/constants';
 import { FACE_COUNT } from '@/planet/grid';
-import { UNASSIGNED_PLATE } from '@/planet/planet-data';
+import { SURFACE_GLACIER, SURFACE_ICE_SHEET, SURFACE_SALT_FLAT, SURFACE_SEA_ICE, UNASSIGNED_PLATE } from '@/planet/planet-data';
+import { riverSegments } from '@/planet/rivers';
 
 import { buildBorderedFace } from './face-border';
 import { buildFaceMesh } from './face-mesh';
@@ -28,9 +29,11 @@ import {
   PRECIPITATION_RAMP,
   TEMPERATURE_RAMP,
   UNASSIGNED_TINT,
+  WATER_PALETTE,
   WIND_RAMP,
 } from './palettes';
 import { buildPlateArrows } from './plate-arrows';
+import { buildRiverRibbons } from './rivers';
 import { buildWindArrows } from './wind-arrows';
 
 export type MapMode = 'drainage' | 'elevation' | 'grid' | 'plates' | 'precipitation' | 'temperature' | 'wind';
@@ -78,6 +81,9 @@ const ARROW_LAYERS = [
   { color: ARROW_OUTLINE_COLOR, lift: 0.0015, widthScale: 2.2 },
   { color: ARROW_COLOR, lift: 0.003, widthScale: 1 },
 ] as const;
+
+/** Rivers are drawn as a ribbon just above the surface, under the arrows. */
+const RIVER_LIFT = 0.002;
 
 /** The grey of unclaimed cells, in the renderer's linear working space. */
 const UNASSIGNED_LINEAR = new Color(UNASSIGNED_TINT);
@@ -134,6 +140,14 @@ export class Globe {
   private readonly climate: Record<ClimateLayer, Float32Array | null> = emptyClimate();
   private readonly climateTextures: DataTexture[] = [];
   private readonly drainageTextures: DataTexture[] = [];
+  private discharge: Float32Array | null = null;
+  private elevation: Float32Array | null = null;
+  private lakeLayer: Uint32Array | null = null;
+  private planetSeed = 0;
+  private receiver: Int32Array | null = null;
+  private readonly riverMesh: Mesh;
+  private surface: Uint8Array | null = null;
+  private readonly waterTextures: DataTexture[] = [];
   private season: Season = 'annual';
   private readonly windArrowMeshes: Mesh[] = [];
   private readonly windTextures: DataTexture[] = [];
@@ -166,12 +180,18 @@ export class Globe {
       this.windArrowMeshes.push(windMesh);
       this.scene.add(windMesh);
     }
+    const riverMaterial = new MeshBasicNodeMaterial({ side: DoubleSide });
+    riverMaterial.colorNode = color(WATER_PALETTE.river).mul(surfaceLight(this.shared));
+    this.riverMesh = new Mesh(emptyArrowGeometry(), riverMaterial);
+    this.riverMesh.visible = false;
+    this.riverMesh.frustumCulled = false;
+    this.scene.add(this.riverMesh);
   }
 
   dispose(): void {
     for (const mesh of this.meshes)
       mesh.geometry.dispose();
-    for (const mesh of [...this.arrowMeshes, ...this.windArrowMeshes]) {
+    for (const mesh of [...this.arrowMeshes, ...this.windArrowMeshes, this.riverMesh]) {
       mesh.geometry.dispose();
       (mesh.material as MeshBasicNodeMaterial).dispose();
     }
@@ -184,6 +204,9 @@ export class Globe {
       return;
     this.grid = grid;
     this.plate = this.crust = this.boundary = this.velocityEast = this.velocityNorth = null;
+    this.elevation = null;
+    this.discharge = this.lakeLayer = this.receiver = this.surface = null;
+    this.rebuildRivers();
     Object.assign(this.climate, emptyClimate());
     for (const mesh of [...this.arrowMeshes, ...this.windArrowMeshes]) {
       mesh.geometry.dispose();
@@ -191,6 +214,21 @@ export class Globe {
     }
     this.disposeFaceMaterials();
     this.buildFaceMaterials();
+  }
+
+  /** Forgets the lakes, rivers, ice and salt flats, so none of a previous planet shows while a new one is built. */
+  clearWater(): void {
+    this.discharge = this.lakeLayer = this.receiver = this.surface = null;
+    this.uploadWater();
+    this.rebuildRivers();
+  }
+
+  /**
+   * The planet's seed, which fixes where each river crosses the edge between two cells. Set it before
+   * uploading the layers of a planet: the rivers are built when those arrive.
+   */
+  setPlanetSeed(seed: number): void {
+    this.planetSeed = seed;
   }
 
   /** Shows or hides the planet, for the time before the first one is generated. */
@@ -232,6 +270,16 @@ export class Globe {
     }
     if (layers.drainageArea)
       this.setDrainage(layers.drainageArea);
+    if (layers.lake || layers.surface) {
+      this.lakeLayer = layers.lake ?? this.lakeLayer;
+      this.surface = layers.surface ?? this.surface;
+      this.uploadWater();
+    }
+    if (layers.receiver || layers.discharge || layers.lake) {
+      this.receiver = layers.receiver ?? this.receiver;
+      this.discharge = layers.discharge ?? this.discharge;
+      this.rebuildRivers();
+    }
     if (climateChanged)
       this.uploadFourLayers(this.climateTextures, ['temperatureJune', 'temperatureDecember', 'precipitationJune', 'precipitationDecember']);
     if (windChanged) {
@@ -251,6 +299,7 @@ export class Globe {
 
   /** Uploads a per-cell elevation layer (metres) into the face textures. */
   setElevation(elevation: Float32Array): void {
+    this.elevation = elevation;
     for (let face = 0; face < FACE_COUNT; face++) {
       const texels = buildBorderedFace(this.grid, face, elevation);
       const half = this.textures[face]!.image.data as Uint16Array;
@@ -292,6 +341,7 @@ export class Globe {
       mesh.visible = mode === 'plates';
     for (const mesh of this.windArrowMeshes)
       mesh.visible = mode === 'wind';
+    this.riverMesh.visible = mode === 'elevation';
   }
 
   /** Background behind the planet, as a CSS colour. */
@@ -336,6 +386,14 @@ export class Globe {
       drainage.needsUpdate = true;
       this.drainageTextures.push(drainage);
 
+      // Surface cover and lake flag of each cell, read without blending.
+      const water = new DataTexture(new Uint8Array(side * side * 4), side, side, RGBAFormat, UnsignedByteType);
+      water.magFilter = NearestFilter;
+      water.minFilter = NearestFilter;
+      water.generateMipmaps = false;
+      water.needsUpdate = true;
+      this.waterTextures.push(water);
+
       // Temperature and precipitation, and wind, of both seasons: four half-float channels each.
       for (const textures of [this.climateTextures, this.windTextures]) {
         const texels = new DataTexture(new Uint16Array(side * side * 4), side, side, RGBAFormat, HalfFloatType);
@@ -347,7 +405,7 @@ export class Globe {
       }
 
       const material = new MeshBasicNodeMaterial();
-      material.colorNode = faceColor(face, data, tectonics, this.climateTextures[face]!, this.windTextures[face]!, drainage, this.grid.resolution, this.shared);
+      material.colorNode = faceColor(face, data, tectonics, this.climateTextures[face]!, this.windTextures[face]!, drainage, water, this.grid.resolution, this.shared);
       material.positionNode = displacedPosition(data, this.grid.resolution, this.shared);
       this.materials.push(material);
       this.meshes[face]!.material = material;
@@ -357,7 +415,7 @@ export class Globe {
   private disposeFaceMaterials(): void {
     for (const material of this.materials)
       material.dispose();
-    for (const data of [...this.textures, ...this.tectonicTextures, ...this.climateTextures, ...this.windTextures, ...this.drainageTextures])
+    for (const data of [...this.textures, ...this.tectonicTextures, ...this.climateTextures, ...this.windTextures, ...this.drainageTextures, ...this.waterTextures])
       data.dispose();
     this.materials.length = 0;
     this.textures.length = 0;
@@ -365,6 +423,7 @@ export class Globe {
     this.climateTextures.length = 0;
     this.windTextures.length = 0;
     this.drainageTextures.length = 0;
+    this.waterTextures.length = 0;
   }
 
   /** The wind of the shown season: the weighted mean of the June and the December wind. */
@@ -406,6 +465,36 @@ export class Globe {
           half[k * 4 + channel] = DataUtils.toHalfFloat(texels ? texels[k]! : 0);
       });
       textures[face]!.needsUpdate = true;
+    }
+  }
+
+  private rebuildRivers(): void {
+    const mesh = this.riverMesh;
+    mesh.geometry.dispose();
+    const geometry = emptyArrowGeometry();
+    if (this.elevation && this.receiver && this.discharge && this.lakeLayer) {
+      const segments = riverSegments({ discharge: this.discharge, elevation: this.elevation, lake: this.lakeLayer, receiver: this.receiver });
+      geometry.setAttribute('position', new BufferAttribute(buildRiverRibbons(this.grid, this.planetSeed, segments, this.discharge, RIVER_LIFT), 3));
+    }
+    mesh.geometry = geometry;
+  }
+
+  /** Writes the surface cover (red) and the lake flag (green) of every cell into the face textures. */
+  private uploadWater(): void {
+    const side = this.grid.resolution + 2;
+    const count = this.grid.cellCount;
+    const surface = this.surface ?? new Uint8Array(count);
+    const lakes = Uint8Array.from(this.lakeLayer ?? new Uint32Array(count), id => id > 0 ? 255 : 0);
+    for (let face = 0; face < FACE_COUNT; face++) {
+      const surfaces = buildBorderedFace(this.grid, face, surface);
+      const flags = buildBorderedFace(this.grid, face, lakes);
+      const bytes = this.waterTextures[face]!.image.data as Uint8Array;
+      for (let k = 0; k < side * side; k++) {
+        bytes[k * 4] = surfaces[k]!;
+        bytes[k * 4 + 1] = flags[k]!;
+        bytes[k * 4 + 3] = 255;
+      }
+      this.waterTextures[face]!.needsUpdate = true;
     }
   }
 
@@ -495,7 +584,7 @@ function displacedPosition(data: DataTexture, resolution: number, shared: Shared
 }
 
 /** The TSL colour of one face: base colour of the active map mode times the active lighting. */
-function faceColor(face: number, data: DataTexture, tectonics: DataTexture, climate: DataTexture, wind: DataTexture, drainage: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+function faceColor(face: number, data: DataTexture, tectonics: DataTexture, climate: DataTexture, wind: DataTexture, drainage: DataTexture, water: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
   return Fn(() => {
     const normal = normalize(positionLocal);
     const st = uv();
@@ -523,9 +612,13 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, clim
 
     const isElevation = shared.mode.equal(MODE_IDS.elevation);
     const isLand = h.greaterThanEqual(0);
-    // Open water is flat, so only land (in the relief modes: elevation and the climate modes) tilts the shading normal.
+    // Surface cover (red, as a byte) and lake flag (green) of the cell.
+    const waterBytes = texture(water, texel(s, t));
+    const surfaceId = waterBytes.r.mul(255).round();
+    const isLake = waterBytes.g.greaterThan(0.5);
+    // Open water is flat, so only dry land (in the relief modes: elevation and the climate modes) tilts the shading normal.
     const hasRelief = isElevation.or(shared.mode.greaterThanEqual(MODE_IDS.temperature));
-    const shadingNormal = select(hasRelief.and(isLand), tilted, normal);
+    const shadingNormal = select(hasRelief.and(isLand).and(waterBytes.g.lessThan(0.5)), tilted, normal);
 
     const checker = select(
       s.mul(n).floor().add(t.mul(n).floor()).mod(2).lessThan(1),
@@ -540,7 +633,13 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, clim
       color(ELEVATION_PALETTE.snow),
       smoothstep(3500, 5500, h),
     );
-    const elevationColor = select(isLand, land, ocean);
+    // Ice and lakes cover the ground; a salt flat is the bed of a dried-out lake.
+    const isIce = surfaceId.equal(SURFACE_ICE_SHEET).or(surfaceId.equal(SURFACE_GLACIER));
+    const dryLand = select(isIce, color(WATER_PALETTE.ice), land);
+    const wetLand = select(isLake, color(WATER_PALETTE.lake), dryLand);
+    const landColor = select(surfaceId.equal(SURFACE_SALT_FLAT), color(WATER_PALETTE.saltFlat), wetLand);
+    const seaColor = select(surfaceId.equal(SURFACE_SEA_ICE), color(WATER_PALETTE.seaIce), ocean);
+    const elevationColor = select(isLand, landColor, seaColor);
 
     // Plates: one tint per plate (brighter on continental crust), boundary lines in a style per type.
     const bytes = texture(tectonics, texel(s, t));
@@ -599,14 +698,19 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, clim
       ),
     );
 
-    // Sun: a day side, a night side and a soft twilight band between.
-    const day = smoothstep(-0.12, 0.2, dot(normal, shared.sun));
-    const direct = dot(shadingNormal, shared.sun).clamp(0, 1);
-    const sunLight = day.mul(direct.mul(0.55).add(0.45)).mul(1 - NIGHT_AMBIENT).add(NIGHT_AMBIENT);
-    // Even: flat ground is uniformly lit; slopes still shade against a light that follows the camera.
-    const evenLight = dot(shadingNormal, shared.evenLight).sub(dot(normal, shared.evenLight)).mul(0.9).add(EVEN_BASE).clamp(0.45, 1.1);
-    const light = mix(evenLight, sunLight, shared.sunlit);
-
-    return base.mul(light);
+    return base.mul(surfaceLight(shared, normal, shadingNormal));
   })();
+}
+
+/**
+ * The light on a point of the surface. Sun: a day side, a night side and a soft twilight band between.
+ * Even: flat ground is uniformly lit, and slopes still shade against a light that follows the camera.
+ * Without a shading normal the ground is flat, as under a river.
+ */
+function surfaceLight(shared: SharedUniforms, normal: Node<'vec3'> = normalize(positionLocal), shadingNormal: Node<'vec3'> = normal): Node<'float'> {
+  const day = smoothstep(-0.12, 0.2, dot(normal, shared.sun));
+  const direct = dot(shadingNormal, shared.sun).clamp(0, 1);
+  const sunLight = day.mul(direct.mul(0.55).add(0.45)).mul(1 - NIGHT_AMBIENT).add(NIGHT_AMBIENT);
+  const evenLight = dot(shadingNormal, shared.evenLight).sub(dot(normal, shared.evenLight)).mul(0.9).add(EVEN_BASE).clamp(0.45, 1.1);
+  return mix(evenLight, sunLight, shared.sunlit);
 }

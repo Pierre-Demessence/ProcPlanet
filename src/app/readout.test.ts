@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlanetLayers } from '@/planet/planet-data';
 
 import { CubeSphereGrid } from '@/planet/grid';
-import { BOUNDARY_ISLAND_ARC, UNASSIGNED_PLATE } from '@/planet/planet-data';
+import { BOUNDARY_ISLAND_ARC, SURFACE_GLACIER, SURFACE_SALT_FLAT, SURFACE_SEA_ICE, UNASSIGNED_PLATE } from '@/planet/planet-data';
 
 import { describeWind, formatReadout, readoutAt } from './readout';
 
@@ -122,5 +122,30 @@ describe('drainage in the readout (AC11)', () => {
     const text = formatReadout(grid, readoutAt(grid, here, { drainageArea: new Float32Array(count), lake: new Uint32Array(count) }));
     expect(text).not.toContain('Drains');
     expect(text).not.toContain('lake');
+  });
+});
+
+describe('water in the readout (AC15)', () => {
+  const count = grid.cellCount;
+  const here = { x: 0.3, y: 0.4, z: 0.8 };
+  const cell = grid.directionToCell(here);
+
+  it('names the kind of ice or salt flat in words', () => {
+    for (const [kind, name] of [[SURFACE_GLACIER, 'Glacier'], [SURFACE_SEA_ICE, 'Sea ice'], [SURFACE_SALT_FLAT, 'Salt flat']] as const) {
+      const surface = new Uint8Array(count);
+      surface[cell] = kind;
+      expect(formatReadout(grid, readoutAt(grid, here, { surface }))).toContain(name);
+    }
+    expect(formatReadout(grid, readoutAt(grid, here, { surface: new Uint8Array(count) }))).not.toMatch(/ice|Glacier|Salt|Wetland/i);
+  });
+
+  it('gives the discharge of a river cell, and says nothing for a trickle or a lake', () => {
+    const discharge = new Float32Array(count);
+    discharge[cell] = 1234;
+    expect(formatReadout(grid, readoutAt(grid, here, { discharge }))).toContain('River carrying 1,200 m³/s');
+    discharge[cell] = 5;
+    expect(formatReadout(grid, readoutAt(grid, here, { discharge }))).not.toContain('River');
+    discharge[cell] = 1234;
+    expect(formatReadout(grid, readoutAt(grid, here, { discharge, lake: new Uint32Array(count).fill(1) }))).not.toContain('River');
   });
 });

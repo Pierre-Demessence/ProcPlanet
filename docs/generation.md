@@ -1,6 +1,6 @@
 # Generation
 
-How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does. Later stages (water, biomes) add their sections as they land.
+How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does. A later stage (biomes) adds its section as it lands.
 
 A run is a list of stages, each reading the layers before it and writing its own (`pipeline.ts`). Each stage draws from its own random stream, seeded by hashing the planet seed with the stage name, so tuning one stage never reshuffles another. Distances are in metres along the surface, speeds in centimetres per year, heights in metres.
 
@@ -71,6 +71,20 @@ Rain gathers into rivers, and rivers grind down the ground they cross, fastest w
 
 While watching, the stage shows the elevation every 8 steps, then the final elevation with the drainage area.
 
-Layers written (besides `elevation`, which now holds the eroded ground): `receiver` (the cell each land cell outside a lake drains to; -1 for the sea, for lake cells and for the end of the water on a planet without ocean), `drainageArea` (m² that drain through each land cell, 0 in the sea), `lake` (lake id, 0 outside lakes). A lake passes its own area and its inflow on as one total to its outlet cell, and all its cells show that total in `drainageArea`. The lakes table (`PlanetData.lakes`: id, level, area, outlet) travels with the layers and is part of the data hash. The area drained at the river mouths, plus that of lakes without outlet, equals the area of all the land.
+Layers written (besides `elevation`, which now holds the eroded ground): `receiver` (the cell each land cell outside a lake drains to; -1 for the sea, for lake cells and for the end of the water on a planet without ocean), `drainageArea` (m² that drain through each land cell, 0 in the sea), `lake` (lake id, 0 outside lakes). A lake passes its own area and its inflow on as one total to its outlet cell, and all its cells show that total in `drainageArea`. The lakes table (`PlanetData.lakes`: id, level, area, outlet, closed) travels with the layers and is part of the data hash. Right after this stage the area drained at the river mouths, plus that of lakes without outlet, equals the area of all the land; the water stage then closes some lakes without changing `drainageArea`, so the sum of the final layers may exceed the land.
 
 The drainage mode draws the area on a log scale (1,000 km² to 10 million km²) over the land, and the sea in the elevation colours.
+
+## Water
+
+The water stage (`stages/water.ts`) runs last, on the eroded ground and the final climate. It changes no elevation, receiver or drainage area; it adds how much water flows, which lakes keep theirs, and the special cover that follows from the climate.
+
+1. **Runoff.** The ground sheds the yearly rain (mean of the two seasons times 12) minus what evaporates, from the yearly mean temperature (Turc 1954: potential evaporation `300 + 25 T + 0.05 T³` mm a year, `T` capped at 35 °C and the result kept above 50 mm; evaporation equals the rain when the rain is under 0.316 times that, and `rain / sqrt(0.9 + (rain / potential)²)` above it). It is a depth in mm a year, never below zero, 0 in the sea, so finer zoom levels read the same number (`runoff`).
+2. **Discharge.** Runoff times the cell's area, in cubic metres a second, is added up down the stored receivers (`discharge`, land only), each lake being one node that hands its net inflow on to its outlet cell. A lake cell adds its rain minus the evaporation of an open surface (0.75 times the potential evaporation), which may be negative. A lake whose evaporation beats its inflow hands nothing on: it becomes closed, keeps its cells and level, and loses its outlet (`outlet` -1, `closed` true), so its water ends there. The lake that ends a planet without ocean is closed too. A lake's cells all hold what it passes on through its outlet, 0 when closed.
+3. **Rivers.** A river cell is a land cell outside a lake that drains to a neighbour and carries at least 200 m³/s (`RIVER_MIN_DISCHARGE`, `rivers.ts`; about 5% of the land at the default resolution). `riverSegments` lists them as (cell, receiver, discharge); nothing is stored inside a cell, and the Strahler order follows from the receivers if needed. Every segment ends in the sea or a lake, since discharge only grows downstream.
+4. **Crossing points.** Where a river crosses the edge shared by two neighbour cells is `crossingPoint` (`crossing.ts`): a point on that edge between a quarter and three quarters of its length, at a position hashed from the seed and the unordered pair, so both cells (and the zoom levels) agree. The globe draws each river cell as a ribbon from its centre through that point to its receiver's centre, widening with discharge (`render/rivers.ts`).
+5. **Surface cover** (`surface`, one value per cell). Sea at or below -15 °C yearly mean is sea ice. Land outside lakes at or below -10 °C is ice, in connected patches: 500,000 km² or more is an ice sheet, less a glacier. The bed of a closed lake with under 250 mm of rain a year is a salt flat. Unfrozen land above 0 °C with at least 100 mm of runoff and a slope to its receiver of at most 0.0002 is a wetland.
+
+While watching, the stage shows the elevation mode: first the rivers and lakes appear, then the ice and salt flats. The elevation mode draws lakes, ice sheets and glaciers, sea ice, salt flats and the river lines; the hover readout names the cover and the river's discharge. Wetlands are not drawn yet.
+
+Layers written: `runoff` (mm a year), `discharge` (m³/s), `surface` (`SURFACE_*`); the lakes table gains `closed`. The thresholds are first-pass numbers for M1.9.

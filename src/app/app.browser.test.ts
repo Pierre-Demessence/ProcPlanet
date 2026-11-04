@@ -379,7 +379,7 @@ describe('generation', () => {
     const modes = spyOnMapModes(mounted);
     mounted.applySettings({ seed: 2 });
     await mounted.whenIdle();
-    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'elevation', 'precipitation', 'grid']);
+    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'elevation', 'precipitation', 'elevation', 'grid']);
   });
 
   it('applies only the final result when watching is off (AC4)', async () => {

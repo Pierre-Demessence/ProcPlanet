@@ -19,7 +19,7 @@ function planets(): { coverage: number; data: PlanetData; seed: number }[] {
   return list;
 }
 
-/** Where the water of a cell ends up: the sea, or the lake without outlet it runs into. */
+/** Where the water of a cell ends up: the sea, or the closed lake (no outlet) it runs into. */
 function endOf(data: PlanetData, start: number): { lake: number } | { sea: true } {
   const { layers, lakes } = data;
   let cell = start;
@@ -83,21 +83,20 @@ describe('drainage of generated planets (AC9)', () => {
     }
   });
 
-  it('ends every chain of outlets in the sea, or in the one lake without outlet of a planet without ocean', () => {
+  it('ends every chain of outlets in the sea or in a closed lake, and only in the lake on a planet without ocean', () => {
     for (const { coverage, data, seed } of all) {
-      const closed = data.lakes.filter(lake => lake.outlet < 0);
-      expect(closed.length, `seed ${seed}, ${coverage}% ocean`).toBe(coverage === 0 ? 1 : 0);
+      expect(data.lakes.every(lake => lake.closed === (lake.outlet < 0)), `seed ${seed}, ${coverage}% ocean`).toBe(true);
       for (let cell = 0; cell < data.grid.cellCount; cell++) {
         const end = endOf(data, cell);
-        if (coverage === 0)
-          expect(end, `seed ${seed}, cell ${cell}`).toEqual({ lake: closed[0]!.id });
+        if ('sea' in end)
+          expect(coverage, `seed ${seed}, cell ${cell}`).toBeGreaterThan(0);
         else
-          expect(end, `seed ${seed}, ${coverage}% ocean, cell ${cell}`).toEqual({ sea: true });
+          expect(data.lakes[end.lake - 1]!.closed, `seed ${seed}, ${coverage}% ocean, cell ${cell}`).toBe(true);
       }
     }
   });
 
-  it('conserves the drained area: the river mouths and the lakes without outlet together collect all the land', () => {
+  it('collects all the land at the river mouths and the lakes without outlet', () => {
     for (const { coverage, data, seed } of all) {
       const { grid, layers, lakes } = data;
       let land = 0;
@@ -117,6 +116,8 @@ describe('drainage of generated planets (AC9)', () => {
           expect(layers.drainageArea[next]!, `seed ${seed}, cell ${cell}`).toBeGreaterThanOrEqual(layers.drainageArea[cell]! * (1 - 1e-6));
         expect(layers.drainageArea[cell]!).toBeGreaterThan(0);
       }
+      // A lake the water stage closed keeps the drainage area it had while it still spilled, so it is also
+      // counted in the area of the mouths below it: the sum may exceed the land, but never fall short of it.
       for (const lake of lakes) {
         if (lake.outlet < 0)
           collected += layers.drainageArea[layers.lake.indexOf(lake.id)]!;
@@ -124,7 +125,7 @@ describe('drainage of generated planets (AC9)', () => {
       if (land === 0)
         expect(lakes).toHaveLength(0);
       else
-        expect(collected / land, `seed ${seed}, ${coverage}% ocean`).toBeCloseTo(1, 4);
+        expect(collected / land, `seed ${seed}, ${coverage}% ocean`).toBeGreaterThanOrEqual(1 - 1e-4);
     }
   });
 
@@ -195,6 +196,6 @@ describe('erosion', () => {
   it('runs the climate again on the eroded ground', () => {
     const { events } = reliefAndEroded(3);
     const stages = events.filter(event => event.type === 'stage-start');
-    expect(stages.map(event => event.label)).toEqual(['Plates', 'Relief', 'Climate', 'Erosion', 'Final climate']);
+    expect(stages.map(event => event.label)).toEqual(['Plates', 'Relief', 'Climate', 'Erosion', 'Final climate', 'Water']);
   });
 });
