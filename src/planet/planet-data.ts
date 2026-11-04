@@ -38,6 +38,12 @@ export interface PlanetLayers {
   elevation: Float32Array;
   /** Plate id of the cell. */
   plate: Uint8Array;
+  /** Precipitation in millimetres per month, averaged over the season around the June and the December solstice. */
+  precipitationDecember: Float32Array;
+  precipitationJune: Float32Array;
+  /** Surface air temperature in degrees Celsius, averaged over the season around the June and the December solstice. */
+  temperatureDecember: Float32Array;
+  temperatureJune: Float32Array;
   /** Height in metres the tectonics add (mountains, volcanoes) or take away (trenches, rifts). */
   uplift: Float32Array;
   /** Speed of the cell's plate towards the east and the north, in centimetres per year. */
@@ -45,6 +51,11 @@ export interface PlanetLayers {
   velocityNorth: Float32Array;
   /** How volcanic the cell is, 0 (not at all) to 1. */
   volcanism: Float32Array;
+  /** Surface wind towards the east and the north in metres per second, in each season. */
+  windEastDecember: Float32Array;
+  windEastJune: Float32Array;
+  windNorthDecember: Float32Array;
+  windNorthJune: Float32Array;
 }
 
 export type LayerName = keyof PlanetLayers;
@@ -60,6 +71,14 @@ export const LAYER_NAMES: readonly LayerName[] = [
   'crustAge',
   'velocityEast',
   'velocityNorth',
+  'temperatureJune',
+  'temperatureDecember',
+  'precipitationJune',
+  'precipitationDecember',
+  'windEastJune',
+  'windNorthJune',
+  'windEastDecember',
+  'windNorthDecember',
 ];
 
 /** The generated planet: one typed array per layer, one value per grid cell. */
@@ -79,10 +98,18 @@ export function createPlanetData(grid: CubeSphereGrid): PlanetData {
       crustAge: new Float32Array(count),
       elevation: new Float32Array(count),
       plate: new Uint8Array(count),
+      precipitationDecember: new Float32Array(count),
+      precipitationJune: new Float32Array(count),
+      temperatureDecember: new Float32Array(count),
+      temperatureJune: new Float32Array(count),
       uplift: new Float32Array(count),
       velocityEast: new Float32Array(count),
       velocityNorth: new Float32Array(count),
       volcanism: new Float32Array(count),
+      windEastDecember: new Float32Array(count),
+      windEastJune: new Float32Array(count),
+      windNorthDecember: new Float32Array(count),
+      windNorthJune: new Float32Array(count),
     },
   };
 }

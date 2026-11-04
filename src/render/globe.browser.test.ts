@@ -237,3 +237,103 @@ describe('relief exaggeration', () => {
     expect(filled(lifted, 0, size / 2)).toBe(filled(flat, 0, size / 2));
   });
 });
+
+describe('climate modes', () => {
+  const fill = (value: (x: number) => number): Float32Array => Float32Array.from({ length: grid.cellCount }, (_, cell) => value(grid.cellDirection(cell).x));
+
+  /** A flat sea world whose eastern hemisphere (x > 0) is hot, wet and windy in June and cold, dry and calm in December, and the western one the reverse. */
+  function climateWorld(): void {
+    globe.setLayers({
+      elevation: new Float32Array(grid.cellCount).fill(-1000),
+      precipitationDecember: fill(x => x > 0 ? 0 : 300),
+      precipitationJune: fill(x => x > 0 ? 300 : 0),
+      temperatureDecember: fill(x => x > 0 ? -30 : 35),
+      temperatureJune: fill(x => x > 0 ? 35 : -30),
+      windEastDecember: fill(x => x > 0 ? 0 : 8),
+      windEastJune: fill(x => x > 0 ? 8 : 0),
+      windNorthDecember: new Float32Array(grid.cellCount),
+      windNorthJune: new Float32Array(grid.cellCount),
+    });
+    globe.setLighting('even');
+  }
+
+  const centre = async (from: [number, number, number], size = SIZE): Promise<number[]> => {
+    const frame = await readFrame(handle.renderer, globe.scene, cameraFrom(...from), size);
+    const at = ((size / 2) * frame.width + size / 2) * 4;
+    return [frame.pixels[at]!, frame.pixels[at + 1]!, frame.pixels[at + 2]!];
+  };
+  const distance = (a: number[], b: number[]): number => Math.hypot(...a.map((value, k) => value - b[k]!));
+
+  it('colours the temperature by its ramp and follows the season (AC11)', async () => {
+    climateWorld();
+    globe.setMapMode('temperature');
+    globe.setSeason('june');
+    const juneEast = await centre([1, 0, 0]);
+    const juneWest = await centre([-1, 0, 0]);
+    expect(distance(juneEast, juneWest)).toBeGreaterThan(60);
+    // Hot is red, cold is blue.
+    expect(juneEast[0]).toBeGreaterThan(juneEast[2]!);
+    expect(juneWest[2]).toBeGreaterThan(juneWest[0]!);
+
+    globe.setSeason('december');
+    const decemberWest = await centre([-1, 0, 0]);
+    expect(distance(decemberWest, juneEast)).toBeLessThan(12);
+
+    // The yearly mean averages the two: east and west look alike.
+    globe.setSeason('annual');
+    expect(distance(await centre([1, 0, 0]), await centre([-1, 0, 0]))).toBeLessThan(12);
+  });
+
+  it('shows wetter ground darker in the precipitation mode', async () => {
+    climateWorld();
+    globe.setMapMode('precipitation');
+    globe.setSeason('june');
+    const wet = await centre([1, 0, 0]);
+    const dry = await centre([-1, 0, 0]);
+    const sum = (rgb: number[]): number => rgb[0]! + rgb[1]! + rgb[2]!;
+    expect(sum(wet)).toBeLessThan(sum(dry) * 0.5);
+  });
+
+  it('draws wind arrows over the speed colours in wind mode only', async () => {
+    const size = 256;
+    climateWorld();
+    globe.setSeason('june');
+    globe.setMapMode('wind');
+    const withArrows = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    globe.setLayers({ windEastJune: new Float32Array(grid.cellCount).fill(0.1) });
+    const calm = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    const differing = (a: typeof withArrows, b: typeof withArrows): number => a.pixels.reduce((count, value, k) => count + (Math.abs(value - b.pixels[k]!) > 30 ? 1 : 0), 0);
+    // The speed colours change as well as the arrows disappear: a lot of pixels differ.
+    expect(differing(withArrows, calm)).toBeGreaterThan(200);
+
+    climateWorld();
+    globe.setMapMode('temperature');
+    const temperature = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    globe.setMapMode('wind');
+    const wind = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0, 0), size);
+    expect(differing(temperature, wind)).toBeGreaterThan(200);
+  });
+
+  it('shows no seam along the face edges in a smooth temperature field (AC13)', async () => {
+    const size = 128;
+    globe.setLayers({
+      elevation: new Float32Array(grid.cellCount).fill(-1000),
+      temperatureDecember: Float32Array.from({ length: grid.cellCount }, (_, cell) => 20 * grid.cellDirection(cell).y),
+      temperatureJune: Float32Array.from({ length: grid.cellCount }, (_, cell) => 20 * grid.cellDirection(cell).y),
+    });
+    globe.setMapMode('temperature');
+    globe.setSeason('annual');
+    globe.setLighting('even');
+    const frame = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 1, 1), size);
+    const lum = (col: number, row: number): number => meanLuminance(frame, col, row, 1, 1);
+    let worst = 0;
+    for (let row = size / 2 - 28; row < size / 2 + 28; row++) {
+      for (let col = size / 2 - 28; col < size / 2 + 28; col++) {
+        if (Math.hypot(col - size / 2, row - size / 2) > 28)
+          continue;
+        worst = Math.max(worst, Math.abs(lum(col, row) - (lum(col - 2, row) + lum(col + 2, row)) / 2));
+      }
+    }
+    expect(worst).toBeLessThan(4);
+  });
+});

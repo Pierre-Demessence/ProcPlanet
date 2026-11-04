@@ -18,7 +18,7 @@ Run lint, test and build before considering work done.
 
 Folders appear as the work in [docs/plans/globe.md](docs/plans/globe.md) lands.
 
-- `src/planet/`: the generator. Pure TypeScript over typed arrays: `grid.ts` (cube-sphere, with shared direction and neighbour tables), `distance.ts` and `quantile.ts` (distance fields, area-weighted levels), `settings.ts`, `planet-data.ts`, `stages/` (one module per stage), `pipeline.ts`.
+- `src/planet/`: the generator. Pure TypeScript over typed arrays: `grid.ts` (cube-sphere, with shared direction and neighbour tables), `grid-transfer.ts` (values between a grid and a coarser one), `distance.ts` and `quantile.ts` (distance fields, area-weighted levels), `settings.ts`, `planet-data.ts`, `stages/` (one module per stage), `pipeline.ts`.
 - `src/worker/`: the dedicated generation worker (`generation.worker.ts`), its message `protocol.ts`, the testable `handler.ts` (snapshot and progress throttling) and the page-side `client.ts` (one worker per generation, terminated to cancel).
 - `src/render/`: three.js with TSL: face meshes, per-face data textures, one color function per map mode, palettes.
 - `src/app/`: wiring on `@pierre/ecs` (frame loop, input, camera, picking), the lil-gui panel, the HUD, URL state.

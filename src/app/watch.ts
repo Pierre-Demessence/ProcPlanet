@@ -4,6 +4,7 @@ import type { MapMode } from '@/render/globe';
 
 /** The map mode that shows each stage's work. */
 export const STAGE_MAP_MODES: Readonly<Record<StageName, MapMode>> = {
+  climate: 'precipitation',
   plates: 'plates',
   relief: 'elevation',
 };

@@ -64,6 +64,8 @@ export default defineConfig({
           name: 'planet',
           environment: 'node',
           include: ['src/planet/**/*.test.ts', 'src/worker/**/*.test.ts'],
+          // Whole-pipeline tests take several seconds when coverage instruments the code.
+          testTimeout: 20_000,
         },
       },
       {

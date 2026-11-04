@@ -24,18 +24,40 @@ import {
   ELEVATION_PALETTE,
   FACE_TINTS,
   OCEANIC_CRUST_SHADE,
+  PRECIPITATION_RAMP,
+  TEMPERATURE_RAMP,
   UNASSIGNED_TINT,
+  WIND_RAMP,
 } from './palettes';
 import { buildPlateArrows } from './plate-arrows';
+import { buildWindArrows } from './wind-arrows';
 
-export type MapMode = 'elevation' | 'grid' | 'plates';
+export type MapMode = 'elevation' | 'grid' | 'plates' | 'precipitation' | 'temperature' | 'wind';
 export type Lighting = 'even' | 'sun';
+/** The seasons the climate modes show: around the June solstice, the December one, or the mean of both. */
+export type Season = 'annual' | 'december' | 'june';
 
 export const MAP_MODES: readonly { id: MapMode; label: string }[] = [
   { id: 'grid', label: 'Grid (faces and cells)' },
   { id: 'elevation', label: 'Elevation' },
   { id: 'plates', label: 'Plates' },
+  { id: 'temperature', label: 'Temperature' },
+  { id: 'precipitation', label: 'Precipitation' },
+  { id: 'wind', label: 'Wind' },
 ];
+
+export const SEASONS: readonly { id: Season; label: string }[] = [
+  { id: 'annual', label: 'Yearly mean' },
+  { id: 'june', label: 'June' },
+  { id: 'december', label: 'December' },
+];
+
+/** How much of the June and the December values each season shows. */
+const SEASON_WEIGHTS: Readonly<Record<Season, readonly [number, number]>> = {
+  annual: [0.5, 0.5],
+  december: [0, 1],
+  june: [1, 0],
+};
 
 export const LIGHTINGS: readonly { id: Lighting; label: string }[] = [
   { id: 'sun', label: 'Sun' },
@@ -47,7 +69,7 @@ const NIGHT_AMBIENT = 0.12;
 /** Brightness of flat ground under even lighting. */
 const EVEN_BASE = 0.9;
 
-const MODE_IDS: Record<MapMode, number> = { elevation: 1, grid: 0, plates: 2 };
+const MODE_IDS: Record<MapMode, number> = { elevation: 1, grid: 0, plates: 2, precipitation: 4, temperature: 3, wind: 5 };
 
 /** Arrows are drawn as a wide light outline under a darker copy, just above the surface. */
 const ARROW_LAYERS = [
@@ -61,12 +83,30 @@ const UNASSIGNED_LINEAR = new Color(UNASSIGNED_TINT);
 /** Segments per face edge of the face meshes; smooth enough that the silhouette shows no corners. */
 const MESH_SEGMENTS = 64;
 
+const CLIMATE_LAYERS = [
+  'temperatureJune',
+  'temperatureDecember',
+  'precipitationJune',
+  'precipitationDecember',
+  'windEastJune',
+  'windNorthJune',
+  'windEastDecember',
+  'windNorthDecember',
+] as const;
+type ClimateLayer = typeof CLIMATE_LAYERS[number];
+
+function emptyClimate(): Record<ClimateLayer, Float32Array | null> {
+  return Object.fromEntries(CLIMATE_LAYERS.map(name => [name, null])) as Record<ClimateLayer, null>;
+}
+
 function createSharedUniforms(sun: Vector3, evenLight: Vector3) {
   return {
     evenLight: uniform(evenLight),
     exaggeration: uniform(0),
     mode: uniform(MODE_IDS.elevation),
     relief: uniform(10),
+    seasonDecember: uniform(0.5),
+    seasonJune: uniform(0.5),
     sun: uniform(sun),
     sunlit: uniform(1),
   };
@@ -89,6 +129,11 @@ export class Globe {
   private readonly sun = new Vector3(1, 0.35, 0.6).normalize();
   private readonly tectonicTextures: DataTexture[] = [];
   private readonly textures: DataTexture[] = [];
+  private readonly climate: Record<ClimateLayer, Float32Array | null> = emptyClimate();
+  private readonly climateTextures: DataTexture[] = [];
+  private season: Season = 'annual';
+  private readonly windArrowMeshes: Mesh[] = [];
+  private readonly windTextures: DataTexture[] = [];
   private velocityEast: Float32Array | null = null;
   private velocityNorth: Float32Array | null = null;
 
@@ -110,13 +155,20 @@ export class Globe {
       mesh.frustumCulled = false;
       this.arrowMeshes.push(mesh);
       this.scene.add(mesh);
+      const windMaterial = new MeshBasicNodeMaterial({ side: DoubleSide });
+      windMaterial.colorNode = color(layer.color);
+      const windMesh = new Mesh(emptyArrowGeometry(), windMaterial);
+      windMesh.visible = false;
+      windMesh.frustumCulled = false;
+      this.windArrowMeshes.push(windMesh);
+      this.scene.add(windMesh);
     }
   }
 
   dispose(): void {
     for (const mesh of this.meshes)
       mesh.geometry.dispose();
-    for (const mesh of this.arrowMeshes) {
+    for (const mesh of [...this.arrowMeshes, ...this.windArrowMeshes]) {
       mesh.geometry.dispose();
       (mesh.material as MeshBasicNodeMaterial).dispose();
     }
@@ -129,7 +181,8 @@ export class Globe {
       return;
     this.grid = grid;
     this.plate = this.crust = this.boundary = this.velocityEast = this.velocityNorth = null;
-    for (const mesh of this.arrowMeshes) {
+    Object.assign(this.climate, emptyClimate());
+    for (const mesh of [...this.arrowMeshes, ...this.windArrowMeshes]) {
       mesh.geometry.dispose();
       mesh.geometry = emptyArrowGeometry();
     }
@@ -145,7 +198,8 @@ export class Globe {
 
   /**
    * Uploads whichever of the layers the globe draws are given: elevation, the plate, crust and
-   * boundary layers, and the velocities behind the motion arrows. Layers left out keep what they had.
+   * boundary layers, the velocities behind the motion arrows, and the temperature, precipitation and
+   * wind of both seasons. Layers left out keep what they had.
    */
   setLayers(layers: Partial<PlanetLayers>): void {
     if (layers.elevation)
@@ -161,6 +215,33 @@ export class Globe {
       this.velocityNorth = layers.velocityNorth ?? this.velocityNorth;
       this.rebuildArrows();
     }
+    let climateChanged = false;
+    let windChanged = false;
+    for (const name of CLIMATE_LAYERS) {
+      const layer = layers[name];
+      if (!layer)
+        continue;
+      this.climate[name] = layer;
+      if (name.startsWith('wind'))
+        windChanged = true;
+      else
+        climateChanged = true;
+    }
+    if (climateChanged)
+      this.uploadFourLayers(this.climateTextures, ['temperatureJune', 'temperatureDecember', 'precipitationJune', 'precipitationDecember']);
+    if (windChanged) {
+      this.uploadFourLayers(this.windTextures, ['windEastJune', 'windNorthJune', 'windEastDecember', 'windNorthDecember']);
+      this.rebuildWindArrows();
+    }
+  }
+
+  /** Which season the temperature, precipitation and wind modes show. */
+  setSeason(season: Season): void {
+    this.season = season;
+    const [june, december] = SEASON_WEIGHTS[season];
+    this.shared.seasonJune.value = june;
+    this.shared.seasonDecember.value = december;
+    this.rebuildWindArrows();
   }
 
   /** Uploads a per-cell elevation layer (metres) into the face textures. */
@@ -192,6 +273,8 @@ export class Globe {
     this.shared.mode.value = MODE_IDS[mode];
     for (const mesh of this.arrowMeshes)
       mesh.visible = mode === 'plates';
+    for (const mesh of this.windArrowMeshes)
+      mesh.visible = mode === 'wind';
   }
 
   /** Background behind the planet, as a CSS colour. */
@@ -227,8 +310,18 @@ export class Globe {
       tectonics.needsUpdate = true;
       this.tectonicTextures.push(tectonics);
 
+      // Temperature and precipitation, and wind, of both seasons: four half-float channels each.
+      for (const textures of [this.climateTextures, this.windTextures]) {
+        const texels = new DataTexture(new Uint16Array(side * side * 4), side, side, RGBAFormat, HalfFloatType);
+        texels.magFilter = LinearFilter;
+        texels.minFilter = LinearFilter;
+        texels.generateMipmaps = false;
+        texels.needsUpdate = true;
+        textures.push(texels);
+      }
+
       const material = new MeshBasicNodeMaterial();
-      material.colorNode = faceColor(face, data, tectonics, this.grid.resolution, this.shared);
+      material.colorNode = faceColor(face, data, tectonics, this.climateTextures[face]!, this.windTextures[face]!, this.grid.resolution, this.shared);
       material.positionNode = displacedPosition(data, this.grid.resolution, this.shared);
       this.materials.push(material);
       this.meshes[face]!.material = material;
@@ -238,11 +331,55 @@ export class Globe {
   private disposeFaceMaterials(): void {
     for (const material of this.materials)
       material.dispose();
-    for (const data of [...this.textures, ...this.tectonicTextures])
+    for (const data of [...this.textures, ...this.tectonicTextures, ...this.climateTextures, ...this.windTextures])
       data.dispose();
     this.materials.length = 0;
     this.textures.length = 0;
     this.tectonicTextures.length = 0;
+    this.climateTextures.length = 0;
+    this.windTextures.length = 0;
+  }
+
+  /** The wind of the shown season: the weighted mean of the June and the December wind. */
+  private shownWind(): { east: Float32Array; north: Float32Array } | null {
+    const { windEastDecember, windEastJune, windNorthDecember, windNorthJune } = this.climate;
+    if (!windEastDecember || !windEastJune || !windNorthDecember || !windNorthJune)
+      return null;
+    const [june, december] = SEASON_WEIGHTS[this.season];
+    const east = new Float32Array(windEastJune.length);
+    const north = new Float32Array(windEastJune.length);
+    for (let cell = 0; cell < east.length; cell++) {
+      east[cell] = windEastJune[cell]! * june + windEastDecember[cell]! * december;
+      north[cell] = windNorthJune[cell]! * june + windNorthDecember[cell]! * december;
+    }
+    return { east, north };
+  }
+
+  private rebuildWindArrows(): void {
+    const wind = this.shownWind();
+    for (const [index, layer] of ARROW_LAYERS.entries()) {
+      const mesh = this.windArrowMeshes[index]!;
+      mesh.geometry.dispose();
+      const geometry = emptyArrowGeometry();
+      if (wind)
+        geometry.setAttribute('position', new BufferAttribute(buildWindArrows(this.grid, wind.east, wind.north, layer), 3));
+      mesh.geometry = geometry;
+    }
+  }
+
+  /** Writes four layers into the channels of each face's RGBA half-float texture, borders included. */
+  private uploadFourLayers(textures: DataTexture[], names: readonly ClimateLayer[]): void {
+    const side = this.grid.resolution + 2;
+    for (let face = 0; face < FACE_COUNT; face++) {
+      const half = textures[face]!.image.data as Uint16Array;
+      names.forEach((name, channel) => {
+        const layer = this.climate[name];
+        const texels = layer ? buildBorderedFace(this.grid, face, layer) : null;
+        for (let k = 0; k < side * side; k++)
+          half[k * 4 + channel] = DataUtils.toHalfFloat(texels ? texels[k]! : 0);
+      });
+      textures[face]!.needsUpdate = true;
+    }
   }
 
   private rebuildArrows(): void {
@@ -277,6 +414,23 @@ export class Globe {
       this.tectonicTextures[face]!.needsUpdate = true;
     }
   }
+}
+
+/** A colour (hex, sRGB) as a vec3 in the renderer's linear working space. */
+function linearColor(hex: number): Node<'vec3'> {
+  const rgb = new Color(hex);
+  return vec3(rgb.r, rgb.g, rgb.b);
+}
+
+/** The colour of a piecewise linear ramp at a value, as a shader node. */
+function rampNode(ramp: readonly { color: number; value: number }[], value: Node<'float'>): Node<'vec3'> {
+  let result: Node<'vec3'> = linearColor(ramp[0]!.color);
+  for (let k = 1; k < ramp.length; k++) {
+    const from = ramp[k - 1]!;
+    const to = ramp[k]!;
+    result = mix(result, linearColor(to.color), value.sub(from.value).div(to.value - from.value).clamp(0, 1));
+  }
+  return result;
 }
 
 function emptyArrowGeometry(): BufferGeometry {
@@ -314,7 +468,7 @@ function displacedPosition(data: DataTexture, resolution: number, shared: Shared
 }
 
 /** The TSL colour of one face: base colour of the active map mode times the active lighting. */
-function faceColor(face: number, data: DataTexture, tectonics: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+function faceColor(face: number, data: DataTexture, tectonics: DataTexture, climate: DataTexture, wind: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
   return Fn(() => {
     const normal = normalize(positionLocal);
     const st = uv();
@@ -342,8 +496,9 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, reso
 
     const isElevation = shared.mode.equal(MODE_IDS.elevation);
     const isLand = h.greaterThanEqual(0);
-    // Open water is flat, so only land (in the relief modes) tilts the shading normal.
-    const shadingNormal = select(isElevation.and(isLand), tilted, normal);
+    // Open water is flat, so only land (in the relief modes: elevation and the climate modes) tilts the shading normal.
+    const hasRelief = isElevation.or(shared.mode.greaterThanEqual(MODE_IDS.temperature));
+    const shadingNormal = select(hasRelief.and(isLand), tilted, normal);
 
     const checker = select(
       s.mul(n).floor().add(t.mul(n).floor()).mod(2).lessThan(1),
@@ -389,7 +544,29 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, reso
     }
     const platesColor = mix(plateColor, color(BOUNDARY_LINE_COLOR), lineOn.clamp(0, 1).mul(0.92));
 
-    const base = select(isElevation, elevationColor, select(shared.mode.equal(MODE_IDS.plates), platesColor, gridColor));
+    // Climate: the shown season's temperature, precipitation and wind, through their ramps.
+    const climateTexel = texture(climate, texel(s, t));
+    const seasonal = (june: Node<'float'>, december: Node<'float'>): Node<'float'> => june.mul(shared.seasonJune).add(december.mul(shared.seasonDecember));
+    const temperatureColor = rampNode(TEMPERATURE_RAMP, seasonal(climateTexel.r, climateTexel.g));
+    const precipitationColor = rampNode(PRECIPITATION_RAMP, seasonal(climateTexel.b, climateTexel.a));
+    const windTexel = texture(wind, texel(s, t));
+    const windE = seasonal(windTexel.r, windTexel.b);
+    const windN = seasonal(windTexel.g, windTexel.a);
+    const windColor = rampNode(WIND_RAMP, windE.mul(windE).add(windN.mul(windN)).sqrt());
+
+    const base = select(
+      isElevation,
+      elevationColor,
+      select(
+        shared.mode.equal(MODE_IDS.plates),
+        platesColor,
+        select(
+          shared.mode.equal(MODE_IDS.temperature),
+          temperatureColor,
+          select(shared.mode.equal(MODE_IDS.precipitation), precipitationColor, select(shared.mode.equal(MODE_IDS.wind), windColor, gridColor)),
+        ),
+      ),
+    );
 
     // Sun: a day side, a night side and a soft twilight band between.
     const day = smoothstep(-0.12, 0.2, dot(normal, shared.sun));

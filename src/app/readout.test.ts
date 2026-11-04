@@ -5,7 +5,7 @@ import type { PlanetLayers } from '@/planet/planet-data';
 import { CubeSphereGrid } from '@/planet/grid';
 import { BOUNDARY_ISLAND_ARC, UNASSIGNED_PLATE } from '@/planet/planet-data';
 
-import { formatReadout, readoutAt } from './readout';
+import { describeWind, formatReadout, readoutAt } from './readout';
 
 const grid = new CubeSphereGrid(32);
 
@@ -68,5 +68,39 @@ describe('readout values', () => {
     expect(text).not.toContain('Plate');
     expect(text).not.toContain('Elevation');
     expect(formatReadout(grid, readoutAt(grid, here))).toMatch(/Cell \d+$/);
+  });
+});
+
+describe('climate in the readout (AC11, AC15)', () => {
+  const count = grid.cellCount;
+  const here = { x: 0.3, y: 0.4, z: 0.8 };
+  const fill = (value: number): Float32Array => new Float32Array(count).fill(value);
+  const climate: Partial<PlanetLayers> = {
+    precipitationDecember: fill(10),
+    precipitationJune: fill(60),
+    temperatureDecember: fill(-4),
+    temperatureJune: fill(16.2),
+    windEastDecember: fill(0),
+    windEastJune: fill(5),
+    windNorthDecember: fill(-3),
+    windNorthJune: fill(0),
+  };
+
+  it('names temperature, precipitation and wind of both seasons in words and units', () => {
+    const text = formatReadout(grid, readoutAt(grid, here, climate));
+    expect(text).toContain('Temperature 16.2 °C in June, -4.0 °C in December (mean 6.1 °C)');
+    expect(text).toContain('Precipitation 60 mm/month in June, 10 in December (420 mm a year)');
+    expect(text).toContain('Wind 5.0 m/s from the west in June, 3.0 m/s from the north in December');
+  });
+
+  it('waits for both seasons of a quantity', () => {
+    const text = formatReadout(grid, readoutAt(grid, here, { temperatureJune: fill(1) }));
+    expect(text).not.toContain('Temperature');
+  });
+
+  it('names the compass point the wind comes from, calm included', () => {
+    expect(describeWind({ east: 0, north: 4 })).toBe('4.0 m/s from the south');
+    expect(describeWind({ east: -3, north: -3 })).toBe('4.2 m/s from the north-east');
+    expect(describeWind({ east: 0.1, north: -0.1 })).toBe('calm');
   });
 });

@@ -11,7 +11,7 @@ import {
   BOUNDARY_TRANSFORM,
 } from '@/planet/planet-data';
 
-import type { MapMode } from './globe';
+import type { MapMode, Season } from './globe';
 
 export const ELEVATION_PALETTE = {
   deepOcean: 0x16365F,
@@ -20,6 +20,77 @@ export const ELEVATION_PALETTE = {
   shallowOcean: 0x3F8FC4,
   snow: 0xF2F4F6,
 };
+
+export interface RampStop {
+  color: number;
+  value: number;
+}
+
+/**
+ * Colour ramps of the continuous map modes: piecewise linear between stops, in
+ * sRGB. Every ramp also changes in lightness (the temperature ramp rises to
+ * its pale middle at freezing and falls again), so a reading never rests on
+ * hue alone.
+ */
+/** Surface air temperature in degrees Celsius: dark blue, pale blue at freezing, yellow, orange, dark red. */
+export const TEMPERATURE_RAMP: readonly RampStop[] = [
+  { color: 0x1B2A6B, value: -40 },
+  { color: 0x3F72B8, value: -20 },
+  { color: 0xD6ECF7, value: 0 },
+  { color: 0xF6E27A, value: 10 },
+  { color: 0xF0963C, value: 20 },
+  { color: 0xC8402A, value: 30 },
+  { color: 0x6E1414, value: 40 },
+];
+/** Precipitation in millimetres per month: pale sand to dark navy. */
+export const PRECIPITATION_RAMP: readonly RampStop[] = [
+  { color: 0xF2E6B8, value: 0 },
+  { color: 0xD9D58B, value: 10 },
+  { color: 0x8CC08F, value: 30 },
+  { color: 0x3F9AA6, value: 70 },
+  { color: 0x2A5F9E, value: 150 },
+  { color: 0x1B2A5E, value: 300 },
+];
+/** Wind speed in metres per second: near white to dark purple. */
+export const WIND_RAMP: readonly RampStop[] = [
+  { color: 0xF4F0EA, value: 0 },
+  { color: 0xD5C3E0, value: 3 },
+  { color: 0x9F7DBF, value: 6 },
+  { color: 0x6A3F96, value: 9 },
+  { color: 0x331A5E, value: 12 },
+];
+
+/** The colour of a ramp at a value (clamped to the ramp's ends), as red, green and blue in 0 to 255. */
+export function rampRgb(ramp: readonly RampStop[], value: number): [number, number, number] {
+  const last = ramp.length - 1;
+  if (value <= ramp[0]!.value)
+    return hexToRgb(ramp[0]!.color);
+  if (value >= ramp[last]!.value)
+    return hexToRgb(ramp[last]!.color);
+  let k = 1;
+  while (value > ramp[k]!.value)
+    k++;
+  const from = ramp[k - 1]!;
+  const to = ramp[k]!;
+  const share = (value - from.value) / (to.value - from.value);
+  const a = hexToRgb(from.color);
+  const b = hexToRgb(to.color);
+  return [0, 1, 2].map(channel => a[channel]! + (b[channel]! - a[channel]!) * share) as [number, number, number];
+}
+
+function hexToRgb(hex: number): [number, number, number] {
+  return [(hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF];
+}
+
+/** CIE lightness (0 to 100) of an sRGB colour, for checking that a ramp changes in lightness. */
+export function lightnessOf([r, g, b]: readonly [number, number, number]): number {
+  const linear = (channel: number): number => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : y * 24389 / 27;
+}
 
 /** One tint per cube face, paired with the face name in the hover readout. */
 export const FACE_TINTS = [0xD9534F, 0xE08A3C, 0xD8C13B, 0x4FAF5E, 0x3C8FD9, 0x9060C8];
@@ -101,6 +172,27 @@ export interface Legend {
 
 const css = (hex: number): string => `#${hex.toString(16).padStart(6, '0')}`;
 
+/** A legend swatch for a ramp value, as a CSS colour. */
+function rampSwatch(ramp: readonly RampStop[], value: number): string {
+  const [r, g, b] = rampRgb(ramp, value);
+  return `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)})`;
+}
+
+const SEASON_TITLES: Readonly<Record<Season, string>> = {
+  annual: 'yearly mean',
+  december: 'December',
+  june: 'June',
+};
+
+/** Temperature legend: each stop of the ramp with its value in words. */
+const TEMPERATURE_LABELS = ['-40 °C or colder', '-20 °C: bitter cold', '0 °C: freezing', '10 °C: cool', '20 °C: warm', '30 °C: hot', '40 °C or hotter'];
+const PRECIPITATION_LABELS = ['0 mm per month: dry', '10 mm: very dry', '30 mm: dry', '70 mm: moderate', '150 mm: wet', '300 mm or more: soaked'];
+const WIND_LABELS = ['0 m/s: calm', '3 m/s: light breeze', '6 m/s: fresh breeze', '9 m/s: strong wind', '12 m/s or more: gale'];
+
+function rampEntries(ramp: readonly RampStop[], labels: readonly string[]): LegendEntry[] {
+  return ramp.map((stop, k) => ({ label: labels[k]!, swatch: rampSwatch(ramp, stop.value) }));
+}
+
 const LEGENDS: Readonly<Record<MapMode, Legend>> = {
   elevation: {
     entries: [
@@ -127,8 +219,27 @@ const LEGENDS: Readonly<Record<MapMode, Legend>> = {
     ],
     title: 'Plates',
   },
+  precipitation: {
+    entries: rampEntries(PRECIPITATION_RAMP, PRECIPITATION_LABELS),
+    title: 'Precipitation',
+  },
+  temperature: {
+    entries: rampEntries(TEMPERATURE_RAMP, TEMPERATURE_LABELS),
+    title: 'Temperature',
+  },
+  wind: {
+    entries: [
+      ...rampEntries(WIND_RAMP, WIND_LABELS),
+      { label: 'Arrow: direction the wind blows towards (longer is stronger)', swatch: css(ARROW_COLOR) },
+    ],
+    title: 'Wind',
+  },
 };
 
-export function legendFor(mode: MapMode): Legend {
-  return LEGENDS[mode];
+const SEASONAL_MODES: readonly MapMode[] = ['precipitation', 'temperature', 'wind'];
+
+/** The legend of a map mode; the modes that follow the seasons say which one they show. */
+export function legendFor(mode: MapMode, season: Season = 'annual'): Legend {
+  const legend = LEGENDS[mode];
+  return SEASONAL_MODES.includes(mode) ? { ...legend, title: `${legend.title}, ${SEASON_TITLES[season]}` } : legend;
 }

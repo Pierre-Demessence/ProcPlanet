@@ -1,6 +1,6 @@
 # M1 Globe
 
-Status: M1.4 done and committed; next open item M1.5 Climate.
+Status: M1.5 done and committed; next open item M1.6 Erosion and drainage.
 
 ## Goal
 
@@ -112,11 +112,15 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 ### M1.5 Climate
 
-- [ ] Climate stage for June and December: temperature (latitude and tilt, altitude, ocean damping, coastal currents), wind belts shifting with the season plus monsoon winds, moisture carried downwind and rain where air rises.
-- [ ] Temperature, precipitation and wind modes with the season selector; settings for temperature offset, rainfall factor and axial tilt.
-- [ ] Tests for AC8; `docs/generation.md` climate section.
+- [x] Climate stage for June and December: temperature (latitude and tilt, altitude, ocean damping, coastal currents), wind belts shifting with the season plus monsoon winds, moisture carried downwind and rain where air rises.
+- [x] Temperature, precipitation and wind modes with the season selector; settings for temperature offset, rainfall factor and axial tilt.
+- [x] Tests for AC8; `docs/generation.md` climate section.
 - Visible after: temperature, rain and wind modes; deserts in the subtropics and behind mountain ranges.
 - Needs you: look at the climate modes on a few seeds (at the end).
+- Decided during the run: the moisture sweep, the monsoon, the coastal currents and the shore distances run on a coarser copy of the grid (at most 64 cells per face edge, `CLIMATE_RESOLUTION` in `stages/climate.ts`), with `grid-transfer.ts` averaging the elevation down and interpolating the smooth fields back; temperature, wind belts and the lapse rate run on the full grid. Why: the sweep repeats hundreds of times over every cell; full-grid it would add seconds at N=256 (the whole climate stage now takes 0.35 s at N=256). Alternative: sweep the full grid, or a semi-Lagrangian scheme. Change: the constant (above 64 the cost grows with the cell count times the sweep count).
+- Decided during the run: eight new per-cell layers, two seasons of temperature (°C), precipitation (mm per month, already times the rainfall factor) and wind (east and north, m/s), named `<quantity>June` and `<quantity>December` (the solstices, no other months); the yearly figure is the mean of the two and is never stored. The renderer packs them into two RGBA half-float textures per face. Why: AC11 asks for June, December and annual, and annual follows from the two. Alternative: store annual layers as well. Change: `PlanetLayers` in `planet-data.ts`.
+- Decided during the run: the panel gets a "Season (climate modes)" select (yearly mean by default, June, December) beside the map mode, and the legend title names the season of the three climate modes; the climate stage is shown in the precipitation mode while watching. Wind is drawn as a speed colour ramp plus a lattice of 16 by 16 arrows per face (direction of travel, longer is stronger), the arrow geometry shared with the plate arrows (`render/arrow.ts`). Temperature uses a diverging blue-to-red ramp that is lightest at freezing, precipitation and wind use ramps that darken steadily; each legend entry carries its value in words. Alternative: streamlines for the wind. Change: `palettes.ts` for the ramps, `wind-arrows.ts` for the arrows.
+- Decided during the run: the climate constants (belt speeds, rain rates, evaporation, monsoon strength) are first-pass numbers tuned only until deserts sit in the subtropics and rain in the tropics and storm tracks, as in M1.4; the rest is B14. The `planet` test project gets a 20 s test timeout in `vite.config.ts`, because the whole-pipeline tests exceed the default 5 s when `npm run test:coverage` instruments the code.
 
 ### M1.6 Erosion and drainage
 

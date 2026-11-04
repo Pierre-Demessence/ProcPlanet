@@ -248,6 +248,43 @@ describe('globe viewer', () => {
     expect(errors).toEqual([]);
   });
 
+  it('adds temperature, precipitation and wind of both seasons to the hover readout, in words (AC11, AC15)', async () => {
+    const mounted = await mount();
+    const rect = mounted.canvas.getBoundingClientRect();
+    mounted.canvas.dispatchEvent(pointer('pointermove', rect.left + 400, rect.top + 300));
+    mounted.renderFrame();
+    expect(mounted.readoutText()).toMatch(/Temperature -?\d+\.\d °C in June, -?\d+\.\d °C in December/);
+    expect(mounted.readoutText()).toMatch(/Precipitation \d+ mm\/month in June, \d+ in December \(\d+ mm a year\)/);
+    expect(mounted.readoutText()).toMatch(/Wind (calm|\d+\.\d m\/s from the [a-z-]+) in June/);
+  });
+
+  it('names the season in the legend of the climate modes and follows the season control (AC11)', async () => {
+    const mounted = await mount(1, false, true);
+    const legend = container.querySelector('[data-testid="legend"]')!;
+    choose(controlSelect('Map mode'), 'Temperature');
+    expect(legend.textContent).toContain('Temperature, yearly mean');
+    expect(legend.textContent).toMatch(/20 °C: warm/);
+    choose(controlSelect('Season (climate modes)'), 'June');
+    expect(legend.textContent).toContain('Temperature, June');
+    mounted.setSeason('december');
+    mounted.setMapMode('wind');
+    expect(legend.textContent).toContain('Wind, December');
+    expect(legend.textContent).toMatch(/Arrow: direction the wind blows towards/);
+    expect(errors).toEqual([]);
+  });
+
+  it('regenerates with the temperature, rainfall and tilt settings (AC8)', async () => {
+    const mounted = await mount();
+    const change = { axialTilt: 40, rainfallFactor: 2, temperatureOffset: -5 };
+    mounted.applySettings(change);
+    await mounted.whenIdle();
+    expect(mounted.dataHash).toBe(expectedHash({ ...change, seed: 1 }));
+    expect(new URLSearchParams(url.search()).get('tilt')).toBe('40');
+    expect(new URLSearchParams(url.search()).get('rain')).toBe('2');
+    expect(new URLSearchParams(url.search()).get('temp')).toBe('-5');
+    expect(errors).toEqual([]);
+  });
+
   it('regenerates with the plate, fragmentation and mountain settings (AC7)', async () => {
     const mounted = await mount();
     const change = { continentFragmentation: 1, mountainHeight: 2, plateCount: 5 };
@@ -340,7 +377,7 @@ describe('generation', () => {
     const modes = spyOnMapModes(mounted);
     mounted.applySettings({ seed: 2 });
     await mounted.whenIdle();
-    expect(modes).toEqual(['plates', 'elevation', 'grid']);
+    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'grid']);
   });
 
   it('applies only the final result when watching is off (AC4)', async () => {

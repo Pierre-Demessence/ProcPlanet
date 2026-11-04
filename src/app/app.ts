@@ -9,7 +9,7 @@ import type { PipelineEvent } from '@/planet/pipeline';
 import type { PlanetLayers } from '@/planet/planet-data';
 import type { PlanetSettings } from '@/planet/settings';
 import type { Backend } from '@/render/backend';
-import type { Lighting, MapMode } from '@/render/globe';
+import type { Lighting, MapMode, Season } from '@/render/globe';
 import type { WorkerFactory } from '@/worker/client';
 
 import { CubeSphereGrid } from '@/planet/grid';
@@ -76,6 +76,7 @@ export interface App {
   readonly renderFrame: (deltaMs?: number) => void;
   readonly setLighting: (lighting: Lighting) => void;
   readonly setMapMode: (mode: MapMode) => void;
+  readonly setSeason: (season: Season) => void;
   /** Resolves once no generation is running. */
   readonly whenIdle: () => Promise<void>;
 }
@@ -131,16 +132,20 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   const threeCamera = new PerspectiveCamera();
   const stats = new FrameStats();
   const state = {
+    axialTilt: settings.axialTilt,
     lighting: 'sun' as Lighting,
     continentFragmentation: settings.continentFragmentation,
     mapMode: 'elevation' as MapMode,
     mountainHeight: settings.mountainHeight,
     oceanCoverage: settings.oceanCoverage,
     plateCount: settings.plateCount,
+    rainfallFactor: settings.rainfallFactor,
     reliefExaggeration: 0,
     resolution: settings.resolution,
+    season: 'annual' as Season,
     seed: settings.seed,
     showStats: true,
+    temperatureOffset: settings.temperatureOffset,
     watching: options.watching ?? true,
   };
   let pointer: { x: number; y: number } | null = null;
@@ -157,7 +162,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   // Every change of what the globe shows goes through here, so the legend always matches it.
   const showMode = (mode: MapMode): void => {
     globe.setMapMode(mode);
-    hud.setLegend(legendFor(mode));
+    hud.setLegend(legendFor(mode, state.season));
   };
   const setMapMode = (mode: MapMode): void => {
     state.mapMode = mode;
@@ -167,17 +172,26 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     state.lighting = lighting;
     globe.setLighting(lighting);
   };
+  const setSeason = (season: Season): void => {
+    state.season = season;
+    globe.setSeason(season);
+    showMode(state.mapMode);
+  };
+  globe.setSeason(state.season);
   setMapMode(state.mapMode);
   setLighting(state.lighting);
 
   let panel: Panel | null = null;
   const syncPanel = (): void => {
+    state.axialTilt = settings.axialTilt;
     state.continentFragmentation = settings.continentFragmentation;
     state.mountainHeight = settings.mountainHeight;
     state.oceanCoverage = settings.oceanCoverage;
     state.plateCount = settings.plateCount;
+    state.rainfallFactor = settings.rainfallFactor;
     state.resolution = settings.resolution;
     state.seed = settings.seed;
+    state.temperatureOffset = settings.temperatureOffset;
     panel?.refresh();
   };
 
@@ -400,6 +414,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
         globe.setReliefExaggeration(factor);
       },
       onRandomize: () => applySettings({ seed: randomSeed() }),
+      onSeason: setSeason,
       onSetting: applySettings,
       onShowStats: (show) => {
         hud.stats.hidden = !show;
@@ -473,6 +488,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     renderFrame,
     setLighting,
     setMapMode,
+    setSeason,
     get settings() {
       return settings;
     },

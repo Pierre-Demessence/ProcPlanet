@@ -12,6 +12,23 @@ export interface ReadoutValues {
   /** Metres above (or, negative, below) sea level. */
   elevation?: number;
   plate?: number;
+  /** Millimetres per month. */
+  precipitation?: Seasonal<number>;
+  /** Degrees Celsius. */
+  temperature?: Seasonal<number>;
+  wind?: Seasonal<WindVector>;
+}
+
+/** A value in each of the two seasons: around the June and the December solstice. */
+export interface Seasonal<T> {
+  december: T;
+  june: T;
+}
+
+/** A wind as its eastward and northward speeds, in m/s. */
+export interface WindVector {
+  east: number;
+  north: number;
 }
 
 export interface Readout {
@@ -35,7 +52,32 @@ export function readoutAt(grid: CubeSphereGrid, direction: Vec3, layers: Partial
     values.crust = layers.crust[cell];
   if (layers.boundary)
     values.boundary = layers.boundary[cell];
+  if (layers.temperatureJune && layers.temperatureDecember)
+    values.temperature = { december: layers.temperatureDecember[cell]!, june: layers.temperatureJune[cell]! };
+  if (layers.precipitationJune && layers.precipitationDecember)
+    values.precipitation = { december: layers.precipitationDecember[cell]!, june: layers.precipitationJune[cell]! };
+  if (layers.windEastJune && layers.windNorthJune && layers.windEastDecember && layers.windNorthDecember) {
+    values.wind = {
+      december: { east: layers.windEastDecember[cell]!, north: layers.windNorthDecember[cell]! },
+      june: { east: layers.windEastJune[cell]!, north: layers.windNorthJune[cell]! },
+    };
+  }
   return { cell, face: FACE_NAMES[grid.cellFace(cell)]!, lat, lon, values };
+}
+
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+/** Winds slower than this, in m/s, are called calm. */
+const CALM = 0.3;
+
+/** A wind in words: its speed and the compass point it comes from. */
+export function describeWind(wind: WindVector): string {
+  const speed = Math.hypot(wind.east, wind.north);
+  if (speed < CALM)
+    return 'calm';
+  // The bearing the air is going to, clockwise from north; the wind is named for where it comes from.
+  const towards = Math.atan2(wind.east, wind.north) * 180 / Math.PI;
+  const point = COMPASS[Math.round(((towards + 180) % 360 + 360) % 360 / 45) % 8]!;
+  return `${speed.toFixed(1)} m/s from the ${point}`;
 }
 
 /** The layer values as words, so no meaning rests on a colour. */
@@ -51,6 +93,16 @@ function formatValues(values: ReadoutValues): string[] {
     parts.push(values.crust === CRUST_CONTINENTAL ? 'Continental crust' : 'Oceanic crust');
   if (values.boundary !== undefined && values.boundary !== BOUNDARY_NONE)
     parts.push(`Boundary: ${BOUNDARY_STYLES.find(style => style.type === values.boundary)?.name ?? 'unknown'}`);
+  if (values.temperature) {
+    const { december, june } = values.temperature;
+    parts.push(`Temperature ${june.toFixed(1)} °C in June, ${december.toFixed(1)} °C in December (mean ${((june + december) / 2).toFixed(1)} °C)`);
+  }
+  if (values.precipitation) {
+    const { december, june } = values.precipitation;
+    parts.push(`Precipitation ${Math.round(june)} mm/month in June, ${Math.round(december)} in December (${Math.round((june + december) * 6)} mm a year)`);
+  }
+  if (values.wind)
+    parts.push(`Wind ${describeWind(values.wind.june)} in June, ${describeWind(values.wind.december)} in December`);
   return parts;
 }
 

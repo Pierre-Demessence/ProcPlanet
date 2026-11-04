@@ -81,7 +81,7 @@ describe('events', () => {
   it('run in order: each stage starts, reports snapshots and progress, and the run ends with done', () => {
     const events = collect();
     expect(events[0]).toMatchObject({ count: STAGES.length, index: 0, stage: 'plates', type: 'stage-start' });
-    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief']);
+    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief', 'climate']);
     expect(events.at(-1)?.type).toBe('done');
     expect(events.filter(event => event.type === 'done')).toHaveLength(1);
     const startAt = events.findIndex(event => event.type === 'stage-start');
@@ -125,6 +125,19 @@ describe('events', () => {
     expect(elevations.length).toBeGreaterThanOrEqual(4);
     const peak = (layer: Float32Array): number => layer.reduce((max, value) => Math.max(max, value), -Infinity);
     expect(peak(elevations.at(-1)!)).toBeGreaterThan(peak(elevations[0]!) + 1000);
+  });
+});
+
+describe('climate events', () => {
+  it('show the rain filling in during the climate stage, ending on the final precipitation', () => {
+    const events: PipelineEvent[] = [];
+    const data = runPipeline(small(5), event => events.push(event));
+    const rain = events.flatMap(event => event.type === 'snapshot' && event.stage === 'climate' && event.layers.precipitationJune ? [event.layers.precipitationJune] : []);
+    expect(rain.length).toBeGreaterThanOrEqual(5);
+    const total = (layer: Float32Array): number => layer.reduce((sum, value) => sum + value, 0);
+    expect(total(rain[0]!)).toBe(0);
+    expect(total(rain.at(-2)!)).toBeGreaterThan(0);
+    expect(rain.at(-1)).toEqual(data.layers.precipitationJune);
   });
 });
 
