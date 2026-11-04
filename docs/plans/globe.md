@@ -1,0 +1,120 @@
+# M1 Globe
+
+## Goal
+
+Turn a seed into a believable Earth-like planet within a few seconds and show it whole on a globe to turn and zoom: plates, mountains, erosion, climate, rivers, ice and biomes appear live while it generates, every data layer has a map mode, and a first stylized look shows it lit by a sun or evenly.
+
+## Acceptance criteria
+
+- AC1 WHEN the app loads, THE SYSTEM SHALL show the whole planet fitting the screen; dragging turns it like a ball, free over the poles, and the wheel zooms between that view and 1.1 planet radii. Check: browser test; Pierre's look.
+- AC2 The same seed and settings give byte-identical planet data. Check: unit test hashing every layer.
+- AC3 WHEN generating at default settings with watching off, THE SYSTEM SHALL finish within 5 s on the dev machine while the globe keeps rendering and responding. Check: benchmark test logging the duration (not asserted in CI); Pierre's look.
+- AC4 WHEN watching is on, THE SYSTEM SHALL show each stage as it runs, in that stage's map mode, for at least 0.5 s, then return to the chosen map mode. Check: unit test on the event sequence; Pierre's look.
+- AC5 WHEN the seed or a setting changes, THE SYSTEM SHALL cancel a running generation, regenerate, and write the seed and changed settings to the URL; loading that URL rebuilds the same planet. Without a seed in the URL, a random one is picked and written. Check: unit test of the URL round trip; Pierre's look.
+- AC6 Ocean coverage lands within 1 percentage point of the setting, 0% and 100% included. Check: unit test over several seeds and coverages.
+- AC7 Colliding continents raise wide mountain belts; ocean diving under a continent raises a coastal range with volcanoes; ocean–ocean convergence raises an island arc; diverging oceanic plates raise a ridge. Check: unit tests on synthetic two-plate set-ups.
+- AC8 Temperature falls with latitude and by about 6.5 °C per km of altitude; a ridge across the wind leaves its windward side wetter than its lee; deserts are more frequent between 15° and 35° latitude than within 10° of the equator. Check: unit tests on synthetic set-ups and generated planets.
+- AC9 Every river segment runs to a lower or equal cell and ends in the ocean or a lake; no undrained pit remains outside lakes; closed lakes in dry climates become salt flats. Check: unit tests.
+- AC10 Across 20 seeds at default settings every starter biome appears, no tropical rainforest has an annual mean below 18 °C, and no ice sheet has one above 0 °C. Check: unit test.
+- AC11 Map modes: biomes (the default look), elevation, plates, temperature and precipitation (June, December, annual), wind, drainage. Each has a legend, and hovering a point shows its latitude, longitude and main layer values. Check: browser test cycling every mode without errors; Pierre's look.
+- AC12 Sun lighting gives a day side, a night side and a soft twilight band; even lighting lights the whole globe; relief stays readable in both. Check: Pierre's look.
+- AC13 No seam shows along cube-face edges in any map mode. Check: unit test that face border texels equal the neighbouring face's values; Pierre's look.
+- AC14 Out-of-range settings from the URL are clamped; a failed generation shows a message and keeps the previous planet; `?webgl` forces the WebGL2 fallback; without WebGPU or WebGL2 a notice replaces the globe. Check: unit tests; Pierre's look.
+- AC15 No meaning relies on color alone: legends name every color, the hover readout names the biome and values, plate boundary types differ by line style. Check: review.
+- AC16 Lint, build, unit tests and browser tests pass. Check: `npm run lint`, `npm run build`, `npm test`.
+
+## Design
+
+Generation follows [../research/planet-generation.md](../research/planet-generation.md) with its recommended options: cube-sphere grid (O1), static plates (O4), heuristic two-season climate (O6), stream-power erosion with uplift plus thermal smoothing and Priority-Flood (O8, O10), Whittaker-style biomes (O12). Stage order: plates, relief, climate (first pass), erosion, climate (final), water, biomes.
+
+- **`src/planet/`, the generator**: pure TypeScript over typed arrays; never imports the DOM or three.js, only `@pierre/ecs` RNG and noise; runs in the worker and in unit tests.
+  - `grid.ts`: cube-sphere grid with the equal-angle projection, N×N cells per face (N = 256 by default, 512 as an option, 32 to 64 in tests): cell to unit vector and back, 4- and 8-neighbours across face edges, cell area, bilinear sampling at any direction.
+  - `settings.ts`: `PlanetSettings` (seed, resolution, radius, ocean coverage, plate count, continent fragmentation, mountain height, temperature offset, rainfall factor, axial tilt) with defaults, clamping and URL encoding.
+  - `planet-data.ts`: one typed array per layer and cell (elevation in metres, plate, crust, boundary type and distance, uplift, volcanism, temperature, precipitation and wind per season, drainage receiver, discharge, lake level, ice, biome) plus the river segments.
+  - `stages/`: one module per stage, each taking the data and a context (settings, its own RNG stream seeded by hashing the seed with the stage name, `emit` for snapshots).
+  - `pipeline.ts`: runs the stages and emits stage-start, progress, snapshot and done events.
+- **`src/worker/`**: a dedicated generation worker posting events with transferred copies of the changed layers, snapshots capped near 10 per second; a settings change terminates it and starts a new one. The engine's `worker-pool` returns one result per job, which suits M2's tile jobs rather than this event stream.
+- **`src/render/`**: three.js `three/webgpu` with TSL, reading planet data only. Six face meshes; per-face data textures with a one-texel border copied from neighbouring faces; one TSL color function per map mode; river lines widening with discharge; the sun as a directional light with an even-lighting switch; optional radial relief exaggeration. The scene unit is the planet radius; data stays in metres. ProcUniverse's `src/render/three/` (`planet-material.ts`, `atmosphere-material.ts`) shows working TSL patterns; current APIs are checked with context7.
+- **`src/app/`**: wiring on `@pierre/ecs` (frame loop, input, `camera-3d` picking, stats); a globe camera that keeps the grabbed point under the cursor and zooms smoothly; the lil-gui panel (seed and randomize, settings, map mode, season, lighting, watching, relief exaggeration, look knobs, copy and paste of settings as JSON); the HUD (progress bar with stage name, legend, hover readout, notices) on the theme tokens of `style.css`; URL state.
+- **Watching**: stages emit intermediate snapshots (plates growing, uplift rising, erosion every few steps, moisture sweeps, rivers appearing, biomes filling in). Each stage shows in its map mode (plates; elevation for relief and erosion; precipitation for climate; drainage for water; biomes) for at least 0.5 s. Watching off applies only the final result.
+- **First look**: the biomes map mode with flat stylized biome colors, gentle relief shading, ocean shaded by depth and river lines. Palettes live in `src/render/palettes.ts`; continuous modes use color-blind-safe ramps that also change in lightness.
+- **Edge cases**: 0% ocean (no moisture source, so deserts are fine) and 100% (no land); no NaN at the poles or where winds flip at the equator; cube-face edges; settings changed mid-generation; worker errors.
+- **Dependencies, approved with this plan**: runtime `three` (newest the 7-day release gate allows: 0.186.1 today, 0.187.0 from 6 November), `lil-gui`, `@pierre/ecs` as `file:../Entity-Cornponent-System-Engine`; dev `@types/three` and create-corniflex's Vitest browser mode with Playwright.
+
+## Checklist
+
+### M1.1 Scaffold and docs
+
+- [ ] Scaffold here with `npx S:/Dev/Web/Packages/create-corniflex . --overwrite --browser-tests --yes`, install, add the dependencies above; app name ProcPlanet; dev server on port 5181 (ProcUniverse uses 5180).
+- [ ] `AGENTS.md`: commands, layout (above), docs map, invariants (same seed, same planet; `src/planet` never imports the DOM or three.js; renderers read planet data only), engine notes (search `engine-api.md` before writing a helper; engine gaps are reported, not patched), browser rule: agents never drive the running app by hand, Vitest browser tests cover boot, rendering and map modes, Pierre judges looks.
+- [ ] `docs/decisions.md`: D1 data separate from looks, stylized first (not photo-realism: uncanny valley); D2 one cube-sphere grid for simulation, storage and tiles (not hexagons, irregular points or latitude/longitude); D3 three.js `three/webgpu` (not raw WebGPU, CesiumJS, Babylon.js); D4 generation on the CPU in a worker (GPU compute only where measured too slow); D5 static plates first (time-stepped tectonics later).
+- [ ] `docs/backlog.md`: the concept's ideas without a milestone and its open questions; `README.md`: description and run instructions; delete `docs/research/concept.md` and repoint the other research docs' links to it.
+- Visible after: nothing: tooling and docs only.
+- Needs you: nothing.
+
+### M1.2 Globe viewer
+
+- [ ] `grid.ts` with tests at N = 32: every cell's direction maps back to it; neighbour relations are symmetric across all 12 face edges; total area matches the sphere within 0.1%; largest to smallest cell area at most 1.45.
+- [ ] Face meshes and bordered data textures (test: border texels equal the neighbouring face's), with placeholder map modes "grid" (face tints and a cell checker) and "noise" (3D fBm, land above zero).
+- [ ] Globe camera (AC1), sun and even lighting, stats overlay, hover readout of latitude, longitude, face and cell.
+- [ ] Renderer start-up with WebGPU, WebGL2 fallback, `?webgl` and the no-GPU notice; panel with map mode and lighting.
+- [ ] Browser test: the app boots on a fixed seed, a frame read back through a render target is not uniform, and switching map modes and lighting logs no errors.
+- Visible after: a sunlit placeholder planet that turns, zooms, switches lighting and names the point under the cursor.
+- Needs you: try rotating, zooming and both lightings (at the end).
+
+### M1.3 Generation pipeline
+
+- [ ] `settings.ts` with tested clamping and URL round trip; `planet-data.ts`; per-stage RNG streams; `pipeline.ts` with a provisional relief stage (fBm continents, sea level by percentile) that M1.4 replaces.
+- [ ] Worker, snapshots, cancellation and error handling (AC5, AC14); progress bar; watching and its toggle (AC4); seed field and randomize; copy and paste of settings JSON.
+- [ ] Tests for AC2, AC4 and AC6.
+- Visible after: a new seed rebuilds the planet live behind a progress bar; the URL reproduces it.
+- Needs you: nothing.
+
+### M1.4 Plates and relief
+
+- [ ] Plates stage: flood-fill growth, rigid rotations, continental crust regions, boundary classification, uplift profiles, hotspot chains, old belts, crust age.
+- [ ] Relief stage: ocean floor by crust age, shelves and slopes, interiors, ridged and domain-warped noise scaled by tectonic activity, sea level by percentile; relief exaggeration slider.
+- [ ] Plates mode (plate tints, boundary lines styled per type, motion arrows) and elevation mode, with legends; settings for plate count, continent fragmentation, mountain height and ocean coverage.
+- [ ] Tests for AC6 and AC7; `docs/generation.md` gains its plates and relief sections.
+- Visible after: continents with mountain belts along collisions, island arcs and ocean ridges; watching shows plates growing and mountains rising.
+- Needs you: look at a few seeds in the plates and elevation modes (at the end).
+
+### M1.5 Climate
+
+- [ ] Climate stage for June and December: temperature (latitude and tilt, altitude, ocean damping, coastal currents), wind belts shifting with the season plus monsoon winds, moisture carried downwind and rain where air rises.
+- [ ] Temperature, precipitation and wind modes with the season selector; settings for temperature offset, rainfall factor and axial tilt.
+- [ ] Tests for AC8; `docs/generation.md` climate section.
+- Visible after: temperature, rain and wind modes; deserts in the subtropics and behind mountain ranges.
+- Needs you: look at the climate modes on a few seeds (at the end).
+
+### M1.6 Erosion and drainage
+
+- [ ] Erosion stage: stream-power erosion with uplift, drainage weighted by the first climate pass, thermal smoothing, Priority-Flood; the final climate pass on the eroded relief.
+- [ ] Drainage mode (flow accumulation on a log scale); watching shows erosion steps.
+- [ ] Measure the whole pipeline at N = 256 and 512, record the times here, and pick the default resolution and step count that meet AC3.
+- [ ] Tests: drainage always descends or ends in a pit flagged as a lake; AC2 still holds; `docs/generation.md` erosion section.
+- Visible after: mountains carved into branching valleys, visibly while watching; the drainage mode.
+- Needs you: nothing.
+
+### M1.7 Water
+
+- [ ] Water stage: rivers (discharge, threshold, segment graph), lakes (levels, outlets, salt flats for closed dry basins), ice sheets, glaciers, sea ice, wetlands.
+- [ ] River lines; lakes, ice and salt flats drawn in the elevation and biomes modes.
+- [ ] Tests for AC9; `docs/generation.md` water section.
+- Visible after: rivers, lakes, ice caps and sea ice on the globe.
+- Needs you: nothing.
+
+### M1.8 Biomes and the first look
+
+- [ ] Biome stage with the starter biomes of the research doc: temperature and precipitation, refined by seasonality, altitude, drainage and special ground.
+- [ ] Biomes mode as the default look (stylized palette, relief shading, ocean depth, rivers); legend naming every biome; biome name in the hover readout; palette colors and look knobs in the panel.
+- [ ] Tests for AC10; `docs/generation.md` biomes section.
+- Visible after: the planet opens on its stylized biome view.
+- Needs you: look at several seeds in every map mode (at the end).
+
+### M1.9 Tuned defaults
+
+- [ ] Pierre tunes settings, palette and watching pace in the panel and pastes the copied JSON; it becomes the defaults. Final pass over every acceptance criterion; README feature list.
+- [ ] Delete `docs/research/planet-generation.md`, moving its open questions to the backlog.
+- Visible after: the tuned defaults.
+- Needs you: tune in the panel and paste the settings JSON (stops the run).
