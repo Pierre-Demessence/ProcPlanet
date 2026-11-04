@@ -1,6 +1,6 @@
 # Zoom and detail
 
-How ProcPlanet reveals detail when zooming in, computing only what is on screen, from the whole planet down to the ground on an Earth-sized planet: the M2 Zoom and M3 Ground milestones of [../roadmap.md](../roadmap.md), plus the life-at-real-speed idea of [concept.md](concept.md). The planet-wide data it refines comes from [planet-generation.md](planet-generation.md).
+How ProcPlanet reveals detail when zooming in, computing only what is on screen, from the whole planet down to the ground on an Earth-sized planet: the M2 Zoom and M3 Ground milestones of [../roadmap.md](../roadmap.md), plus the life-at-real-speed idea (B1 in [../backlog.md](../backlog.md)). The planet-wide data it refines comes from [planet-generation.md](planet-generation.md).
 
 ## Tiles on a ball
 

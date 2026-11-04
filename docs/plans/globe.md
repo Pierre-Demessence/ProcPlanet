@@ -1,5 +1,7 @@
 # M1 Globe
 
+Status: M1.1 done and committed; next open item M1.2 Globe viewer.
+
 ## Goal
 
 Turn a seed into a believable Earth-like planet within a few seconds and show it whole on a globe to turn and zoom: plates, mountains, erosion, climate, rivers, ice and biomes appear live while it generates, every data layer has a map mode, and a first stylized look shows it lit by a sun or evenly.
@@ -50,13 +52,17 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 ### M1.1 Scaffold and docs
 
-- [ ] Scaffold here with `npx S:/Dev/Web/Packages/create-corniflex . --overwrite --browser-tests --yes`, install, add the dependencies above; app name ProcPlanet; dev server on port 5181 (ProcUniverse uses 5180).
-- [ ] `AGENTS.md`: commands, layout (above), docs map, invariants (same seed, same planet; `src/planet` never imports the DOM or three.js; renderers read planet data only), engine notes (search `engine-api.md` before writing a helper; engine gaps are reported, not patched), the testing rules of the Design's Testing part.
-- [ ] Test set-up: generator tests in the Node environment; browser projects for WebGPU and forced WebGL2; the coverage threshold; a gitignored folder for failure screenshots; a `bench` script.
-- [ ] `docs/decisions.md`: D1 data separate from looks, stylized first (not photo-realism: uncanny valley); D2 one cube-sphere grid for simulation, storage and tiles (not hexagons, irregular points or latitude/longitude); D3 three.js `three/webgpu` (not raw WebGPU, CesiumJS, Babylon.js); D4 generation on the CPU in a worker (GPU compute only where measured too slow); D5 static plates first (time-stepped tectonics later).
-- [ ] `docs/backlog.md`: the concept's ideas without a milestone and its open questions; `README.md`: description and run instructions; delete `docs/research/concept.md` and repoint the other research docs' links to it.
+- [x] Scaffold here with `npx S:/Dev/Web/Packages/create-corniflex . --overwrite --browser-tests --yes`, install, add the dependencies above; app name ProcPlanet; dev server on port 5181 (ProcUniverse uses 5180).
+- [x] `AGENTS.md`: commands, layout (above), docs map, invariants (same seed, same planet; `src/planet` never imports the DOM or three.js; renderers read planet data only), engine notes (search `engine-api.md` before writing a helper; engine gaps are reported, not patched), the testing rules of the Design's Testing part.
+- [x] Test set-up: generator tests in the Node environment; browser projects for WebGPU and forced WebGL2; the coverage threshold; a gitignored folder for failure screenshots; a `bench` script.
+- [x] `docs/decisions.md`: D1 data separate from looks, stylized first (not photo-realism: uncanny valley); D2 one cube-sphere grid for simulation, storage and tiles (not hexagons, irregular points or latitude/longitude); D3 three.js `three/webgpu` (not raw WebGPU, CesiumJS, Babylon.js); D4 generation on the CPU in a worker (GPU compute only where measured too slow); D5 static plates first (time-stepped tectonics later).
+- [x] `docs/backlog.md`: the concept's ideas without a milestone and its open questions; `README.md`: description and run instructions; delete `docs/research/concept.md` and repoint the other research docs' links to it.
 - Visible after: nothing: tooling and docs only.
 - Needs you: nothing.
+- Decided during the run: CI runs `npm test -- --project "!browser-webgpu"`, so the GitHub runner (no GPU) runs the unit tests and the WebGL2 browser project only. Why: the WebGPU project needs a real GPU adapter, and the plan allows limiting it to local runs. Alternative: run both and accept software-WebGPU flakiness. Change: edit the `npm test` line of `.github/workflows/ci.yml`.
+- Decided during the run: the unit tests split into a `planet` project (Node environment: `src/planet`, `src/worker`) and a `unit` project (jsdom: the rest); `npm run test:coverage` runs only `planet` with a 90% line threshold on `src/planet/**`. Why: the generator must never touch the DOM, and browser coverage would mix in the renderer. Alternative: one jsdom project. Change: `vite.config.ts`.
+- Decided during the run: browser projects use Playwright's `channel: 'chromium'` (new headless mode, real Chromium with GPU access) with `--enable-unsafe-webgpu`, and `src/test/backend.browser.test.ts` checks that each project really has its backend. Why: the old headless shell has no WebGPU. Alternative: the default headless shell, WebGL2 only. Change: `provider` in `vite.config.ts`.
+- Decided during the run: `npm run bench` is a script that prints a notice until `src/planet/pipeline.ts` exports `generatePlanet`; M1.3 and M1.6 adapt its call to the real pipeline. The sample example module and tests of the scaffold are removed, and `server.strictPort` is on so the dev server never silently moves off port 5181.
 
 ### M1.2 Globe viewer
 

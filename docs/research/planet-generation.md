@@ -1,6 +1,6 @@
 # Planet generation
 
-How to generate a realistic Earth-like planet at planet scale: the data behind the M1 Globe milestone ([../plans/globe.md](../plans/globe.md)). The generator produces data only; looks come from renderers that read it (see [concept.md](concept.md)). Finer zoom levels refine this data; see [zoom-and-detail.md](zoom-and-detail.md).
+How to generate a realistic Earth-like planet at planet scale: the data behind the M1 Globe milestone ([../plans/globe.md](../plans/globe.md)). The generator produces data only; looks come from renderers that read it (see [../decisions.md](../decisions.md), D1). Finer zoom levels refine this data; see [zoom-and-detail.md](zoom-and-detail.md).
 
 "Realistic" means plausible from space: every stage follows the real process it imitates, simplified until it is cheap, and nothing an Earth-trained eye flags as wrong survives (rivers running uphill, rainforest at the poles, mountains scattered in random blobs).
 

@@ -1,0 +1,28 @@
+# Backlog
+
+Next ID: B11
+
+Everything not done yet. One line per item, with a `B<n>` ID that is never
+renumbered or reused, and a pointer (file plus function or component name, not
+a line number) where relevant. Delete an item in the same commit that
+completes it, and bump `Next ID:` when adding one.
+
+## Bugs
+
+## Tech debt
+
+## Ideas
+
+- B1 Life at real speed: time controls (pause, real time, faster) so anything visible can happen at planet scale (walking 5 km/h around the equator takes about 11 months, a plane at 900 km/h about 45 hours); only life near the camera is simulated in full, the rest by a coarser, cheaper simulation.
+- B2 Shape the world by hand, like WorldBox's god powers and Fantasy World Manager's world editors.
+- B3 Civilizations and history, as in Dwarf Fortress and Fantasy World Manager.
+- B4 Seasons and moving weather on the globe.
+- B5 Watch plates drift over geological time (needs time-stepped tectonics, see D5).
+- B6 Other looks: more stylized styles, atmosphere, clouds, water (D1 keeps looks separate from the data).
+- B7 A flat atlas map of the whole planet.
+- B8 Join ProcUniverse: decide what a detailed planet adds there; the generator's settings would come from ProcUniverse's planet data (star brightness and distance give the temperature, the water state gives the oceans). The self-contained generator keeps it possible.
+
+## Questions
+
+- B9 Where the project goes after M3: a god game, a world to watch, exploration. It decides whether player changes must be stored and how life is simulated.
+- B10 Which hardware the frame-rate budgets target: the dev machine, a mid-range laptop, phones.
