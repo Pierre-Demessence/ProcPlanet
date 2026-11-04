@@ -12,12 +12,25 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: procplanet
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: procplanet
+      # The engine is a sibling `file:` dependency. Pin it to a commit so engine
+      # changes never alter CI until this ref is bumped deliberately.
+      - uses: actions/checkout@v7
+        with:
+          repository: Pierre-Demessence/Entity-Cornponent-System-Engine
+          ref: 218dec049767404a222e8f897def70e2ac7873b0
+          path: Entity-Cornponent-System-Engine
       - uses: actions/setup-node@v7
         with:
-          node-version-file: .tool-versions
+          node-version-file: procplanet/.tool-versions
           cache: npm
+          cache-dependency-path: procplanet/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npx playwright install chromium --with-deps

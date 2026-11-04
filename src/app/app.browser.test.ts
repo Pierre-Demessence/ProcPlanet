@@ -148,7 +148,7 @@ describe('globe viewer', () => {
   it('keeps drawing frames on its loop and reports the frame rate', async () => {
     await mount(1, true);
     const stats = container.querySelector('[data-testid="stats"]')!;
-    await vi.waitFor(() => expect(stats.textContent).toMatch(/[1-9]d* fps/));
+    await vi.waitFor(() => expect(stats.textContent).toMatch(/[1-9]\d* fps/));
     expect(errors).toEqual([]);
   });
 
