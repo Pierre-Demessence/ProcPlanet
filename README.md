@@ -14,7 +14,7 @@ npx playwright install chromium
 npm run dev
 ```
 
-The dev server listens on port 5181. The planet needs WebGPU or WebGL2; add `?webgl` to the URL to force the WebGL2 fallback.
+The dev server listens on port 5181. The address bar holds the seed and every changed setting, so sharing the URL shares the planet. The planet needs WebGPU or WebGL2; add `?webgl` to the URL to force the WebGL2 fallback.
 
 ## Scripts
 

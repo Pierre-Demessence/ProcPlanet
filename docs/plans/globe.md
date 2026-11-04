@@ -1,6 +1,6 @@
 # M1 Globe
 
-Status: M1.2 done and committed; next open item M1.3 Generation pipeline.
+Status: M1.3 done and committed; next open item M1.4 Plates and relief.
 
 ## Goal
 
@@ -81,11 +81,17 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 ### M1.3 Generation pipeline
 
-- [ ] `settings.ts` with tested clamping and URL round trip; `planet-data.ts`; per-stage RNG streams; `pipeline.ts` with a provisional relief stage (fBm continents, sea level by percentile) that M1.4 replaces.
-- [ ] Worker, snapshots, cancellation and error handling (AC5, AC14); progress bar; watching and its toggle (AC4); seed field and randomize; copy and paste of settings JSON.
-- [ ] Tests for AC2, AC4 and AC6.
+- [x] `settings.ts` with tested clamping and URL round trip; `planet-data.ts`; per-stage RNG streams; `pipeline.ts` with a provisional relief stage (fBm continents, sea level by percentile) that M1.4 replaces.
+- [x] Worker, snapshots, cancellation and error handling (AC5, AC14); progress bar; watching and its toggle (AC4); seed field and randomize; copy and paste of settings JSON.
+- [x] Tests for AC2, AC4 and AC6.
 - Visible after: a new seed rebuilds the planet live behind a progress bar; the URL reproduces it.
 - Needs you: nothing.
+- Decided during the run: watching is on by default, with each stage held 0.5 s (`STAGE_MIN_MS` in `src/app/watch.ts`); `WatchDirector` replays the worker's events at that pace and merges waiting snapshots. Why: the plan says stages show for at least 0.5 s and AC3 names "watching off" as the fast case, so the default is the showpiece. Alternative: off by default. Change: `watching` in `mountApp`'s state (`src/app/app.ts`).
+- Decided during the run: the seed is an unsigned 32-bit number; the URL carries the seed always and every other setting only when it differs from its default (keys `res`, `ocean`, `plates`, `frag`, `mountains`, `temp`, `rain`, `tilt`, `radius`); URL values override the app's own options, and other parameters such as `webgl` are kept. Why: short, stable URLs and numeric seeds the noise functions take directly. Alternative: text seeds, or writing every setting. Change: `src/planet/settings.ts`.
+- Decided during the run: all ten settings exist in `settings.ts` with ranges, clamping and URL keys now, but the panel shows only seed, ocean coverage, resolution and watching until the stage that uses each other setting lands (M1.4 and M1.5); the provisional relief reads only the ocean coverage. The planet radius has no consumer yet (B11).
+- Decided during the run: one worker per generation, terminated when it finishes, fails or is replaced. The handler posts snapshots at most every 100 ms and holds the newest back until the next stage starts, so a stage's last state is not lost. Why: terminating is the plan's cancellation and the simplest way to make it certain. Alternative: reuse one worker with cooperative cancellation. Change: `src/worker/client.ts`.
+- Decided during the run: a failed generation toasts the error, restores the previous planet and its settings (panel and URL included); a first-ever failure leaves the globe hidden with the toast. The provisional relief adds noise octaves one at a time and snapshots after each, so watching shows continents gaining detail. The map mode `noise` is renamed `elevation` and `placeholder.ts` is removed.
+- Decided during the run: `npm run bench` runs `scripts/bench.ts` with `jiti` (already a dev dependency) because plain Node cannot load the extensionless TypeScript imports, and Vitest 5 offered no `bench` function. First timings, default settings, provisional relief: N=256 about 0.4 s, N=512 about 1.5 s (M1.6 re-times the full pipeline).
 
 ### M1.4 Plates and relief
 

@@ -2,7 +2,7 @@ import { PerspectiveCamera } from 'three/webgpu';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { CubeSphereGrid } from '@/planet/grid';
-import { placeholderElevation } from '@/planet/placeholder';
+import { generatePlanet } from '@/planet/pipeline';
 import { luminanceSpread, meanLuminance, readFrame } from '@/test/read-back';
 
 import type { RendererHandle } from './renderer';
@@ -56,7 +56,7 @@ describe('globe renderer', () => {
   it('lights the day side clearly more than the night side, and evenly under even lighting (AC12)', async () => {
     // A uniform ocean world: any brightness difference comes from the lighting alone.
     globe.setElevation(new Float32Array(grid.cellCount).fill(-1000));
-    globe.setMapMode('noise');
+    globe.setMapMode('elevation');
 
     globe.setLighting('sun');
     const day = await centreBrightness([1, 0, 0]);
@@ -73,8 +73,8 @@ describe('globe renderer', () => {
   });
 
   it('keeps relief readable in both lightings', async () => {
-    globe.setElevation(placeholderElevation(grid, 3));
-    globe.setMapMode('noise');
+    globe.setElevation(generatePlanet({ resolution: 32, seed: 3 }).layers.elevation);
+    globe.setMapMode('elevation');
     for (const lighting of ['sun', 'even'] as const) {
       globe.setLighting(lighting);
       const frame = await readFrame(handle.renderer, globe.scene, cameraFrom(1, 0.3, 0.5), SIZE);
@@ -83,15 +83,15 @@ describe('globe renderer', () => {
   });
 
   it('changes colours when the map mode switches', async () => {
-    globe.setElevation(placeholderElevation(grid, 3));
+    globe.setElevation(generatePlanet({ resolution: 32, seed: 3 }).layers.elevation);
     globe.setLighting('even');
-    globe.setMapMode('noise');
-    const noise = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE);
+    globe.setMapMode('elevation');
+    const elevationFrame = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE);
     globe.setMapMode('grid');
     const gridFrame = await readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), SIZE);
     let differing = 0;
-    for (let k = 0; k < noise.pixels.length; k++) {
-      if (Math.abs(noise.pixels[k]! - gridFrame.pixels[k]!) > 16)
+    for (let k = 0; k < elevationFrame.pixels.length; k++) {
+      if (Math.abs(elevationFrame.pixels[k]! - gridFrame.pixels[k]!) > 16)
         differing++;
     }
     expect(differing).toBeGreaterThan(SIZE * SIZE / 4);
@@ -105,7 +105,7 @@ describe('globe renderer', () => {
       smooth[cell] = -3500 + 600 * (d.x + 0.5 * d.y + 0.7 * d.z);
     }
     globe.setElevation(smooth);
-    globe.setMapMode('noise');
+    globe.setMapMode('elevation');
     globe.setLighting('even');
     const size = 128;
     // Looking at the +X/+Y/+Z cube corner, where three edges meet; the planet's disc is about 34 px in radius.

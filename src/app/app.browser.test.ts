@@ -1,15 +1,25 @@
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest';
 
 import '@/style.css';
-import { MAP_MODES } from '@/render/globe';
-import { luminanceSpread, readFrame } from '@/test/read-back';
+import type { PlanetSettings } from '@/planet/settings';
 
-import type { App } from './app';
+import { generatePlanet } from '@/planet/pipeline';
+import { hashPlanetLayers } from '@/planet/planet-data';
+import { settingsFromSearch } from '@/planet/settings';
+import { MAP_MODES } from '@/render/globe';
+import { FakeWorker } from '@/test/fake-worker';
+import { luminanceSpread, readFrame } from '@/test/read-back';
+import { createGenerationWorker } from '@/worker/create-worker';
+
+import type { App, AppOptions } from './app';
+import type { UrlStore } from './url-state';
 
 import { mountApp } from './app';
 import { MIN_DISTANCE } from './globe-camera';
+import { memoryUrl } from './url-state';
 
-// App flows on a small planet (32 cells per face), with camera smoothing and the frame loop off so every step is deterministic.
+// App flows on a small planet (32 cells per face), with camera smoothing, the frame loop and the
+// watching pace off so every step is deterministic. Planets come from the real generation worker.
 
 let container: HTMLElement;
 let app: App | null = null;
@@ -19,14 +29,24 @@ function onError(event: ErrorEvent): void {
   errors.push(event.error ?? event.message);
 }
 
-async function mount(seed = 1, loop = false, panel = false): Promise<App> {
+let url: UrlStore;
+
+/** The hash the generator gives on the main thread, to compare with what the worker delivered. */
+function expectedHash(settings: Partial<PlanetSettings>): string {
+  return hashPlanetLayers(generatePlanet({ resolution: 32, ...settings }).layers);
+}
+
+async function mount(seed = 1, loop = false, panel = false, extra: Partial<AppOptions> = {}): Promise<App> {
+  url = extra.url ?? memoryUrl();
   const mounted = await mountApp(container, {
     backend: inject('backend') === 'webgl2' ? 'webgl2' : 'auto',
     loop,
     panel,
-    resolution: 32,
-    seed,
+    settings: { resolution: 32, seed },
     smoothing: false,
+    stageMinMs: 0,
+    url,
+    ...extra,
   });
   if (!mounted)
     throw new Error('The app showed a notice instead of the globe');
@@ -39,6 +59,45 @@ function unmount(): void {
   app = null;
 }
 
+/** The element of a panel control, found by its label. */
+function control(label: string): HTMLElement {
+  const found = [...document.querySelectorAll<HTMLElement>('.lil-gui .lil-controller')].find(element => element.querySelector('.lil-name')?.textContent === label);
+  if (!found)
+    throw new Error(`No panel control named "${label}"`);
+  return found;
+}
+
+function controlSelect(label: string): HTMLSelectElement {
+  return control(label).querySelector('select')!;
+}
+
+/** A worker that answers its request with an error message. */
+class ErrorReplyWorker extends FakeWorker {
+  override postMessage(message: Parameters<FakeWorker['postMessage']>[0]): void {
+    super.postMessage(message);
+    queueMicrotask(() => this.reply({ message: 'boom', type: 'error' }));
+  }
+}
+
+/** A worker that dies with a script error as soon as it is asked to work. */
+class CrashedWorker extends FakeWorker {
+  override postMessage(message: Parameters<FakeWorker['postMessage']>[0]): void {
+    super.postMessage(message);
+    queueMicrotask(() => this.crash('worker script error'));
+  }
+}
+
+/** Records the map modes the globe is told to show from now on. */
+function spyOnMapModes(mounted: App): string[] {
+  const modes: string[] = [];
+  const setMapMode = mounted.globe.setMapMode.bind(mounted.globe);
+  vi.spyOn(mounted.globe, 'setMapMode').mockImplementation((mode) => {
+    modes.push(mode);
+    setMapMode(mode);
+  });
+  return modes;
+}
+
 function pointer(type: string, x: number, y: number): PointerEvent {
   return new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerId: 1 });
 }
@@ -48,6 +107,7 @@ beforeEach(() => {
   container.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:600px;';
   document.body.append(container);
   errors.length = 0;
+  url = memoryUrl();
   window.addEventListener('error', onError);
   vi.spyOn(console, 'error').mockImplementation((...args) => {
     errors.push(args);
@@ -69,7 +129,9 @@ describe('globe viewer', () => {
     const mounted = await mount();
     expect(container.dataset.ready).toBe('true');
     expect(mounted.backend).toBe(inject('backend'));
-    expect(mounted.dataHash).toMatch(/^[0-9a-f]{8}$/);
+    expect(mounted.dataHash).toBe(expectedHash({ seed: 1 }));
+    expect(container.dataset.hash).toBe(mounted.dataHash);
+    expect(container.dataset.generating).toBeUndefined();
     const frame = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 128);
     expect(luminanceSpread(frame)).toBeGreaterThan(5);
     expect(errors).toEqual([]);
@@ -85,14 +147,12 @@ describe('globe viewer', () => {
   it('changes the map mode and lighting from the control panel', async () => {
     const mounted = await mount(1, false, true);
     const before = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
-    const selects = document.querySelectorAll<HTMLSelectElement>('.lil-gui select');
-    expect(selects).toHaveLength(2);
-    selects[0]!.value = 'grid';
-    selects[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+    controlSelect('Map mode').value = 'grid';
+    controlSelect('Map mode').dispatchEvent(new Event('change', { bubbles: true }));
     const after = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
     expect(after.pixels).not.toEqual(before.pixels);
-    selects[1]!.value = 'even';
-    selects[1]!.dispatchEvent(new Event('change', { bubbles: true }));
+    controlSelect('Lighting').value = 'even';
+    controlSelect('Lighting').dispatchEvent(new Event('change', { bubbles: true }));
     const even = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
     expect(even.pixels).not.toEqual(after.pixels);
     expect(errors).toEqual([]);
@@ -100,14 +160,14 @@ describe('globe viewer', () => {
 
   it('shows a notice instead of the globe when no backend is available (AC14)', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-    const result = await mountApp(container, { backend: 'webgl2', loop: false, panel: false, resolution: 32 });
+    const result = await mountApp(container, { backend: 'webgl2', loop: false, panel: false, settings: { resolution: 32 }, url });
     expect(result).toBeNull();
     expect(container.querySelector('canvas')).toBeNull();
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/neither WebGPU nor WebGL2/);
     container.querySelector('.hud')?.remove();
   });
 
-  it('gives the same data hash for the same seed and another for another seed', async () => {
+  it('gives the same data hash for the same seed and another for another seed (AC2)', async () => {
     const first = (await mount(5)).dataHash;
     unmount();
     expect((await mount(5)).dataHash).toBe(first);
@@ -172,5 +232,117 @@ describe('globe viewer', () => {
       }
     }
     expect(errors).toEqual([]);
+  });
+});
+
+describe('generation', () => {
+  it('picks a random seed when the URL has none, writes it, and rebuilds the same planet from the written URL (AC5)', async () => {
+    const first = await mountApp(container, {
+      backend: inject('backend') === 'webgl2' ? 'webgl2' : 'auto',
+      loop: false,
+      panel: false,
+      settings: { resolution: 32 },
+      smoothing: false,
+      stageMinMs: 0,
+      url,
+    });
+    app = first;
+    expect(url.search()).toMatch(/^\?(?=.*seed=\d)(?=.*res=32)/);
+    const written = url.search();
+    const hash = first!.dataHash;
+    unmount();
+
+    const again = await mount(1, false, false, { settings: {}, url: memoryUrl(written) });
+    expect(again.settings).toEqual(settingsFromSearch(written));
+    expect(again.dataHash).toBe(hash);
+  });
+
+  it('regenerates when a setting changes, cancels the run before it and writes the URL (AC5)', async () => {
+    const mounted = await mount(1);
+    const first = mounted.dataHash;
+    mounted.applySettings({ seed: 10 });
+    expect(mounted.generating).toBe(true);
+    expect(container.dataset.generating).toBe('true');
+    expect(container.querySelector('[data-testid="progress"]')).toHaveProperty('hidden', false);
+    mounted.applySettings({ oceanCoverage: 40, seed: 11 });
+    await mounted.whenIdle();
+    expect(mounted.generating).toBe(false);
+    expect(mounted.dataHash).toBe(expectedHash({ oceanCoverage: 40, seed: 11 }));
+    expect(mounted.dataHash).not.toBe(first);
+    expect(new URLSearchParams(url.search()).get('seed')).toBe('11');
+    expect(new URLSearchParams(url.search()).get('ocean')).toBe('40');
+    expect(settingsFromSearch(url.search())).toEqual(mounted.settings);
+    expect(errors).toEqual([]);
+  });
+
+  it('randomizes the seed from the panel', async () => {
+    const mounted = await mount(1, false, true);
+    const before = mounted.dataHash;
+    control('Randomize seed').querySelector('button')!.click();
+    await mounted.whenIdle();
+    expect(mounted.dataHash).not.toBe(before);
+    expect(mounted.settings.seed).not.toBe(1);
+    expect(new URLSearchParams(url.search()).get('seed')).toBe(String(mounted.settings.seed));
+  });
+
+  it('switches resolution and still draws the planet', async () => {
+    const mounted = await mount(2);
+    mounted.applySettings({ resolution: 64 });
+    await mounted.whenIdle();
+    expect(mounted.grid.resolution).toBe(64);
+    expect(mounted.dataHash).toBe(hashPlanetLayers(generatePlanet({ resolution: 64, seed: 2 }).layers));
+    const frame = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 128);
+    expect(luminanceSpread(frame)).toBeGreaterThan(5);
+    expect(errors).toEqual([]);
+  });
+
+  it('shows each stage in its map mode while watching, then returns to the chosen mode (AC4)', async () => {
+    const mounted = await mount(1);
+    mounted.setMapMode('grid');
+    const modes = spyOnMapModes(mounted);
+    mounted.applySettings({ seed: 2 });
+    await mounted.whenIdle();
+    expect(modes).toEqual(['elevation', 'grid']);
+  });
+
+  it('applies only the final result when watching is off (AC4)', async () => {
+    const mounted = await mount(1, false, false, { watching: false });
+    mounted.setMapMode('grid');
+    const modes = spyOnMapModes(mounted);
+    mounted.applySettings({ seed: 2 });
+    await mounted.whenIdle();
+    expect(modes).toEqual(['grid']);
+    expect(mounted.dataHash).toBe(expectedHash({ seed: 2 }));
+  });
+
+  it('shows a message and keeps the previous planet when a generation fails (AC14)', async () => {
+    let crash = false;
+    const mounted = await mount(1, false, false, { createWorker: () => crash ? new ErrorReplyWorker() : createGenerationWorker() });
+    const hash = mounted.dataHash;
+    const frameBefore = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
+    crash = true;
+    mounted.applySettings({ seed: 99 });
+    await mounted.whenIdle();
+    expect(mounted.dataHash).toBe(hash);
+    expect(mounted.settings.seed).toBe(1);
+    expect(new URLSearchParams(url.search()).get('seed')).toBe('1');
+    expect(container.querySelector('.hud-toast[role="alert"]')?.textContent).toContain('boom');
+    expect(container.querySelector('[data-testid="progress"]')).toHaveProperty('hidden', true);
+    const frameAfter = await readFrame(mounted.renderer, mounted.globe.scene, mounted.threeCamera, 64);
+    expect(frameAfter.pixels).toEqual(frameBefore.pixels);
+    expect(errors).toEqual([]);
+  });
+
+  it('shows a message when the first generation fails, and still mounts', async () => {
+    const mounted = await mount(1, false, false, { createWorker: () => new CrashedWorker() });
+    expect(mounted.dataHash).toBe('');
+    expect(container.dataset.ready).toBeUndefined();
+    expect(container.querySelector('.hud-toast[role="alert"]')?.textContent).toContain('worker script error');
+  });
+
+  it('clamps out-of-range settings from the URL (AC14)', async () => {
+    const mounted = await mount(1, false, false, { settings: {}, url: memoryUrl('?seed=3&res=1&ocean=900') });
+    expect(mounted.settings).toMatchObject({ oceanCoverage: 100, resolution: 16, seed: 3 });
+    expect(mounted.grid.resolution).toBe(16);
   });
 });

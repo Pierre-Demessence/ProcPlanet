@@ -14,12 +14,12 @@ import { FACE_COUNT } from '@/planet/grid';
 import { buildBorderedFace } from './face-border';
 import { buildFaceMesh } from './face-mesh';
 
-export type MapMode = 'grid' | 'noise';
+export type MapMode = 'grid' | 'elevation';
 export type Lighting = 'even' | 'sun';
 
 export const MAP_MODES: readonly { id: MapMode; label: string }[] = [
   { id: 'grid', label: 'Grid (faces and cells)' },
-  { id: 'noise', label: 'Noise (placeholder relief)' },
+  { id: 'elevation', label: 'Elevation' },
 ];
 
 export const LIGHTINGS: readonly { id: Lighting; label: string }[] = [
@@ -43,7 +43,7 @@ const NIGHT_AMBIENT = 0.12;
 /** Brightness of flat ground under even lighting. */
 const EVEN_BASE = 0.9;
 
-const MODE_IDS: Record<MapMode, number> = { grid: 0, noise: 1 };
+const MODE_IDS: Record<MapMode, number> = { elevation: 1, grid: 0 };
 
 /** Segments per face edge of the face meshes; smooth enough that the silhouette shows no corners. */
 const MESH_SEGMENTS = 64;
@@ -51,7 +51,7 @@ const MESH_SEGMENTS = 64;
 function createSharedUniforms(sun: Vector3, evenLight: Vector3) {
   return {
     evenLight: uniform(evenLight),
-    mode: uniform(MODE_IDS.noise),
+    mode: uniform(MODE_IDS.elevation),
     relief: uniform(10),
     sun: uniform(sun),
     sunlit: uniform(1),
@@ -63,7 +63,7 @@ type SharedUniforms = ReturnType<typeof createSharedUniforms>;
 export class Globe {
   readonly scene = new Scene();
   private readonly background = new Color();
-  private readonly grid: CubeSphereGrid;
+  private grid: CubeSphereGrid;
   private readonly evenLight = new Vector3(0, 1, 0);
   private readonly materials: MeshBasicNodeMaterial[] = [];
   private readonly meshes: Mesh[] = [];
@@ -75,32 +75,33 @@ export class Globe {
     this.grid = grid;
     this.scene.background = this.background;
     this.shared = createSharedUniforms(this.sun, this.evenLight);
-    const side = grid.resolution + 2;
     for (let face = 0; face < FACE_COUNT; face++) {
-      const data = new DataTexture(new Uint16Array(side * side), side, side, RedFormat, HalfFloatType);
-      data.magFilter = LinearFilter;
-      data.minFilter = LinearFilter;
-      data.generateMipmaps = false;
-      data.needsUpdate = true;
-      this.textures.push(data);
-
-      const material = new MeshBasicNodeMaterial();
-      material.colorNode = faceColor(face, data, grid.resolution, this.shared);
-      this.materials.push(material);
-
-      const mesh = new Mesh(createFaceGeometry(face), material);
+      const mesh = new Mesh(createFaceGeometry(face));
       this.meshes.push(mesh);
       this.scene.add(mesh);
     }
+    this.buildFaceMaterials();
   }
 
   dispose(): void {
     for (const mesh of this.meshes)
       mesh.geometry.dispose();
-    for (const material of this.materials)
-      material.dispose();
-    for (const data of this.textures)
-      data.dispose();
+    this.disposeFaceMaterials();
+  }
+
+  /** Switches to a grid of another resolution. The data textures are rebuilt empty: upload the layers again. */
+  setGrid(grid: CubeSphereGrid): void {
+    if (grid.resolution === this.grid.resolution)
+      return;
+    this.grid = grid;
+    this.disposeFaceMaterials();
+    this.buildFaceMaterials();
+  }
+
+  /** Shows or hides the planet, for the time before the first one is generated. */
+  setVisible(visible: boolean): void {
+    for (const mesh of this.meshes)
+      mesh.visible = visible;
   }
 
   /** Uploads a per-cell elevation layer (metres) into the face textures. */
@@ -140,6 +141,32 @@ export class Globe {
   /** Direction of the sun, in the planet's frame. */
   setSunDirection(x: number, y: number, z: number): void {
     this.sun.set(x, y, z).normalize();
+  }
+
+  private buildFaceMaterials(): void {
+    const side = this.grid.resolution + 2;
+    for (let face = 0; face < FACE_COUNT; face++) {
+      const data = new DataTexture(new Uint16Array(side * side), side, side, RedFormat, HalfFloatType);
+      data.magFilter = LinearFilter;
+      data.minFilter = LinearFilter;
+      data.generateMipmaps = false;
+      data.needsUpdate = true;
+      this.textures.push(data);
+
+      const material = new MeshBasicNodeMaterial();
+      material.colorNode = faceColor(face, data, this.grid.resolution, this.shared);
+      this.materials.push(material);
+      this.meshes[face]!.material = material;
+    }
+  }
+
+  private disposeFaceMaterials(): void {
+    for (const material of this.materials)
+      material.dispose();
+    for (const data of this.textures)
+      data.dispose();
+    this.materials.length = 0;
+    this.textures.length = 0;
   }
 }
 
@@ -183,10 +210,10 @@ function faceColor(face: number, data: DataTexture, resolution: number, shared: 
     const slope = gradient.div(EARTH_RADIUS_M).mul(shared.relief);
     const tilted = normalize(normal.sub(slope));
 
-    const isNoise = shared.mode.equal(MODE_IDS.noise);
+    const isElevation = shared.mode.equal(MODE_IDS.elevation);
     const isLand = h.greaterThanEqual(0);
     // Open water is flat, so only land (in the relief modes) tilts the shading normal.
-    const shadingNormal = select(isNoise.and(isLand), tilted, normal);
+    const shadingNormal = select(isElevation.and(isLand), tilted, normal);
 
     const checker = select(
       s.mul(n).floor().add(t.mul(n).floor()).mod(2).lessThan(1),
@@ -201,8 +228,8 @@ function faceColor(face: number, data: DataTexture, resolution: number, shared: 
       color(PALETTE.snow),
       smoothstep(3500, 5500, h),
     );
-    const noiseColor = select(isLand, land, ocean);
-    const base = select(isNoise, noiseColor, gridColor);
+    const elevationColor = select(isLand, land, ocean);
+    const base = select(isElevation, elevationColor, gridColor);
 
     // Sun: a day side, a night side and a soft twilight band between.
     const day = smoothstep(-0.12, 0.2, dot(normal, shared.sun));

@@ -1,6 +1,6 @@
 # Backlog
 
-Next ID: B11
+Next ID: B12
 
 Everything not done yet. One line per item, with a `B<n>` ID that is never
 renumbered or reused, and a pointer (file plus function or component name, not
@@ -10,6 +10,8 @@ completes it, and bump `Next ID:` when adding one.
 ## Bugs
 
 ## Tech debt
+
+- B11 The planet radius setting (`radius` in `src/planet/settings.ts`, URL key `radius`) is stored and clamped but nothing reads it: the renderer uses `EARTH_RADIUS_M`. Wire it in, or drop the setting, in M1.9's final pass.
 
 ## Ideas
 
