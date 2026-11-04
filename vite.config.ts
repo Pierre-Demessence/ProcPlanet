@@ -45,6 +45,10 @@ export default defineConfig({
     // Resolves the `@/*` alias from tsconfig.json `paths`, the single source of truth.
     tsconfigPaths: true,
   },
+  // Listed so the browser tests never find them mid-run and reload.
+  optimizeDeps: {
+    include: ['lil-gui', 'three/tsl', 'three/webgpu'],
+  },
   server: {
     // ProcUniverse uses 5180.
     port: 5181,

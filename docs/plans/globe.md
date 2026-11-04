@@ -1,6 +1,6 @@
 # M1 Globe
 
-Status: M1.1 done and committed; next open item M1.2 Globe viewer.
+Status: M1.2 done and committed; next open item M1.3 Generation pipeline.
 
 ## Goal
 
@@ -66,13 +66,18 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 ### M1.2 Globe viewer
 
-- [ ] `grid.ts` with tests at N = 32: every cell's direction maps back to it; neighbour relations are symmetric across all 12 face edges; total area matches the sphere within 0.1%; largest to smallest cell area at most 1.45.
-- [ ] Face meshes and bordered data textures (test: border texels equal the neighbouring face's), with placeholder map modes "grid" (face tints and a cell checker) and "noise" (3D fBm, land above zero).
-- [ ] Globe camera (AC1), sun and even lighting, stats overlay, hover readout of latitude, longitude, face and cell.
-- [ ] Renderer start-up with WebGPU, WebGL2 fallback, `?webgl` and the no-GPU notice; panel with map mode and lighting.
-- [ ] Test hooks (readiness signal, data hash) and a render-target read-back helper; browser tests: the app boots on a fixed seed, the frame is not uniform, drag and wheel move the view within the zoom limits, map modes and lighting switch without errors, and sunlit and even lighting meet AC12.
+- [x] `grid.ts` with tests at N = 32: every cell's direction maps back to it; neighbour relations are symmetric across all 12 face edges; total area matches the sphere within 0.1%; largest to smallest cell area at most 1.45.
+- [x] Face meshes and bordered data textures (test: border texels equal the neighbouring face's), with placeholder map modes "grid" (face tints and a cell checker) and "noise" (3D fBm, land above zero).
+- [x] Globe camera (AC1), sun and even lighting, stats overlay, hover readout of latitude, longitude, face and cell.
+- [x] Renderer start-up with WebGPU, WebGL2 fallback, `?webgl` and the no-GPU notice; panel with map mode and lighting.
+- [x] Test hooks (readiness signal, data hash) and a render-target read-back helper; browser tests: the app boots on a fixed seed, the frame is not uniform, drag and wheel move the view within the zoom limits, map modes and lighting switch without errors, and sunlit and even lighting meet AC12.
 - Visible after: a sunlit placeholder planet that turns, zooms, switches lighting and names the point under the cursor.
 - Needs you: try rotating, zooming and both lightings (at the end).
+- Decided during the run: pointer drag and wheel are handled with DOM events on the canvas, not the engine's input module; the frame loop (`AnimationFrameTickSource`), camera-3d picking (`screenPointToRay`), `FrameStats`, math and noise come from `@pierre/ecs`. Why: dragging needs the pointer position on every move and the wheel delta, which the action-level input module does not give. Alternative: `PointerProvider` plus per-frame polling. Change: `src/app/app.ts`.
+- Decided during the run: the stats overlay is a DOM text line fed by the engine's `FrameStats`, not the engine's `drawStatsOverlay`. Why: that overlay hard-codes its colours, and the project's UI uses the theme tokens. Alternative: a 2D canvas over the globe. Change: `src/app/hud.ts`, `src/app/app.ts`.
+- Decided during the run: the globe is shaded by custom TSL on `MeshBasicNodeMaterial` (sun direction uniform, a smooth twilight band, relief from the data texture's gradient, even lighting that shades slopes against a light following the camera) instead of three.js lights. Why: the twilight band and a uniform even look need control that standard lights do not give. Alternative: `MeshStandardNodeMaterial` with a directional light plus an ambient light. Change: `faceColor` in `src/render/globe.ts`.
+- Decided during the run: elevation data textures are half-float with linear filtering (about 1 m resolution at sea level, 8 m at 8 km), not float32. Why: linear filtering of float32 needs an optional feature on both backends; half-float is filterable everywhere. Alternative: float32 with nearest filtering and manual interpolation. Change: `Globe` constructor in `src/render/globe.ts`.
+- Decided during the run: `.vitest` is added to `.gitignore` and `lil-gui`, `three/tsl`, `three/webgpu` to `optimizeDeps.include` in `vite.config.ts`. Why: Vitest 5 writes failure screenshots to `.vitest/attachments`, and unlisted dependencies made Vite reload mid-run. Alternative: none worth it. Change: those two files.
 
 ### M1.3 Generation pipeline
 

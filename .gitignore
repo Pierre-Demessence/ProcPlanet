@@ -27,3 +27,4 @@ coverage
 
 # Screenshots kept by failed browser tests
 test-failures
+.vitest
