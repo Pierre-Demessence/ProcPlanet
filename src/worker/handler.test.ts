@@ -65,6 +65,34 @@ describe('handleRequest', () => {
     expect(kinds).toEqual(['stage-start', 'snapshot', 'snapshot', 'snapshot', 'stage-start']);
   });
 
+  it('merges held snapshots, so a snapshot of other layers loses none of them', () => {
+    const { host, posted, setNow } = fakeHost();
+    const layer = (value: number): Float32Array => new Float32Array([value]);
+    handleRequest(request, host, (_settings, emit) => {
+      // As in the water stage: the rivers and lakes, then the surface cover, both soon after the stage starts.
+      emit({ count: 2, index: 0, label: 'A', stage: 'water', type: 'stage-start' });
+      emit({ layers: { elevation: layer(1) }, stage: 'water', type: 'snapshot' });
+      setNow(10);
+      emit({ layers: { discharge: layer(2), runoff: layer(3) }, stage: 'water', type: 'snapshot' });
+      setNow(20);
+      emit({ layers: { runoff: layer(4), surface: new Uint8Array([5]) }, stage: 'water', type: 'snapshot' });
+      emit({ count: 2, index: 1, label: 'B', stage: 'biomes', type: 'stage-start' });
+      // Held and then due: the snapshot posted carries the held layers too.
+      emit({ layers: { biome: new Uint8Array([6]) }, stage: 'biomes', type: 'snapshot' });
+      setNow(20 + SNAPSHOT_INTERVAL_MS);
+      emit({ layers: { elevation: layer(7) }, stage: 'biomes', type: 'snapshot' });
+    });
+    const snapshots = posted.flatMap(({ response }) => response.type === 'snapshot' ? [response.layers] : []);
+    expect(snapshots.map(layers => Object.keys(layers).sort())).toEqual([
+      ['elevation'],
+      ['discharge', 'runoff', 'surface'],
+      ['biome', 'elevation'],
+    ]);
+    // The newest copy of a layer wins.
+    expect(snapshots[1]!.runoff![0]).toBe(4);
+    expect(snapshots[2]!.elevation![0]).toBe(7);
+  });
+
   it('thins progress reports', () => {
     const { host, posted, setNow } = fakeHost();
     handleRequest(request, host, (_settings, emit) => {

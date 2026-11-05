@@ -82,7 +82,7 @@ The cube-sphere maths (face axes, edge crossings, neighbour tables, cell areas, 
 
 ## Checklist
 
-- [ ] R3 Merge held snapshots in the worker; test with snapshots of different layers.
+- [x] R3 Merge held snapshots in the worker; test with snapshots of different layers.
 - [ ] R4 Hotspot chains downstream of the plate's motion; test; fix `docs/generation.md`.
 - [ ] R5 Gallery links always carry the resolution; test.
 - [ ] R1 and R2 Yearly mean temperature on its Earth fit, seasons centred on it; test; re-measure the biome, ice and rain shares; update `docs/generation.md` and B14 and B16 (R11 with it).
