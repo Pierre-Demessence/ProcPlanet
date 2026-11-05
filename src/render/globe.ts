@@ -662,9 +662,18 @@ function faceColor(face: number, textures: FaceTextures, resolution: number, sha
     const s = st.x;
     const t = st.y;
     const step = float(1).div(n);
+    // The border texels hold the cells across the face edges, centred half a cell past them. A sample
+    // further out would clamp to them and shorten the step it is divided by, softening the slope across
+    // the edge, so samples stop at those centres and the difference is divided by the real distance.
+    const first = step.mul(-0.5);
+    const last = step.mul(0.5).add(1);
+    const sAhead = s.add(step).min(last);
+    const sBehind = s.sub(step).max(first);
+    const tAhead = t.add(step).min(last);
+    const tBehind = t.sub(step).max(first);
     const h = height(s, t);
-    const dhds = height(s.add(step), t).sub(height(s.sub(step), t)).div(step.mul(2));
-    const dhdt = height(s, t.add(step)).sub(height(s, t.sub(step))).div(step.mul(2));
+    const dhds = height(sAhead, t).sub(height(sBehind, t)).div(sAhead.sub(sBehind));
+    const dhdt = height(s, tAhead).sub(height(s, tBehind)).div(tAhead.sub(tBehind));
 
     // Surface gradient from the two tangents (the equal-angle axes are not orthogonal off-centre).
     const tangentS = attribute('tangentS', 'vec3');
