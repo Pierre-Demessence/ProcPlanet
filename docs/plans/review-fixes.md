@@ -86,7 +86,8 @@ The cube-sphere maths (face axes, edge crossings, neighbour tables, cell areas, 
 - [x] R4 Hotspot chains downstream of the plate's motion; test; fix `docs/generation.md`.
 - [x] R5 Gallery links always carry the resolution; test.
 - Decided during the run: "Open gallery (dev)" opens the gallery at its own resolution (96), whatever the app's, instead of carrying the app's resolution. Why: the gallery generates a dozen planets and its default is chosen for speed; before, a planet at 512 opened twelve planets at 512 while one at 256 opened them at 96. Alternative: always carry the app's resolution, as the M1.8 note "with the current settings" reads. Change: `openGallery` in `src/app/app.ts`.
-- [ ] R1 and R2 Yearly mean temperature on its Earth fit, seasons centred on it; test; re-measure the biome, ice and rain shares; update `docs/generation.md` and B14 and B16 (R11 with it).
+- [x] R1 and R2 Yearly mean temperature on its Earth fit, seasons centred on it; test; re-measure the biome, ice and rain shares; update `docs/generation.md` and B14 and B16 (R11 with it).
+- Measured during the run (seeds 1 to 20 at 64 cells per face edge; seeds 1 to 4 at 256 agree): sea-level yearly means by 10° band 26.8, 25.4, 22.8, 17.5, 9.4, 2.4, -8.5, -18.9, -23.2 °C (were 22.7, 20.5, 16.2, 10.1, 3.9, -3.8, -14.0, -20.0, -22.4); ice on land 10% (was 15%), sea ice 6% of the sea (was 9%); land between 30° and 60° 480 mm a year (was 340); land between 15° and 35° under 250 mm a year 16% (was 28%; Earth about 40%); tropical dry forest 18% of the land (was 9%), tundra 7% (was 12%), cold desert 4% (was 9%), hot desert 5% (was 2%). The ice and the mid-latitude rain move towards Earth's; the subtropical deserts move away from it and the biome rules now over-produce tropical dry forest. Both are tuning (B14, B16), left for M1.9. Every test, AC8 and AC10 included, still passes.
 - [ ] R7 Plates legend shade.
 - [ ] R6 Face-edge slope samples.
 - [ ] R8 Release the WebGL2 probe.
