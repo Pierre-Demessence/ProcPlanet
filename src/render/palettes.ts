@@ -301,7 +301,8 @@ const LEGENDS: Readonly<Record<Exclude<MapMode, 'biomes'>, Legend>> = {
     entries: [
       { label: 'Each tint is one plate (hover for its number)', swatch: plateTintCss(2) },
       { label: 'Brighter tint: continental crust', swatch: plateTintCss(5) },
-      { label: 'Darker tint: oceanic crust', swatch: `color-mix(in srgb, ${plateTintCss(5)} ${Math.round(OCEANIC_CRUST_SHADE * 100)}%, black)` },
+      // Mixed in linear light, as the shader shades the tint; in sRGB the swatch came out darker than the globe.
+      { label: 'Darker tint: oceanic crust', swatch: `color-mix(in srgb-linear, ${plateTintCss(5)} ${Math.round(OCEANIC_CRUST_SHADE * 100)}%, black)` },
       { label: 'Grey: not claimed by a plate yet', swatch: css(UNASSIGNED_TINT) },
       ...BOUNDARY_STYLES.map(style => ({ dash: style.dash, label: style.label })),
       { label: 'Arrow: direction of plate motion (longer is faster)', swatch: css(ARROW_COLOR) },
