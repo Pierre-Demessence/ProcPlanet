@@ -78,6 +78,8 @@ Four of the first five CI runs failed, both on `main` among them, always on one 
 
 Fix: draw that test on a small canvas (its 64 × 64 read-backs, which it checks, keep the same aspect), and give the browser projects a 30 s timeout as the `planet` project has 20 s, so CI's slowness has room without anything skipped.
 
+A second test has the same cause: `keeps drawing frames on its loop and reports the frame rate` gives `vi.waitFor` its default second to see a frame under 2 s right after mounting, while the first frames that draw the globe compile its shaders, about 2 s in software rendering (measured on one core: 2.1 to 2.3 s, then 0.35 s a frame). It failed once on CI, its last frame read at 2083 ms. It now waits up to 10 s; what it checks, a frame under 2 s, is unchanged.
+
 ### R11 Small doc mismatches (low)
 
 `docs/generation.md` says half of the rain over land evaporates again; `RECYCLING` in `stages/climate.ts` is 0.6. Its climate figures (27 °C at the equator and so on) are wrong until R1 is fixed.

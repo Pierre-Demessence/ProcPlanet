@@ -150,7 +150,9 @@ describe('globe viewer', () => {
   it('keeps drawing frames on its loop and reports the frame rate', async () => {
     await mount(1, true);
     const stats = container.querySelector('[data-testid="stats"]')!;
-    await vi.waitFor(() => expect(stats.textContent).toMatch(/[1-9]\d* fps/));
+    // The first frames that draw the globe compile its shaders: in software rendering (CI) they take
+    // about 2 s, past the default second of waiting, before the loop settles at a few frames a second.
+    await vi.waitFor(() => expect(stats.textContent).toMatch(/[1-9]\d* fps/), { timeout: 10_000 });
     expect(errors).toEqual([]);
   });
 
