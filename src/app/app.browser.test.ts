@@ -328,6 +328,10 @@ describe('globe viewer', () => {
   });
 
   it('switches every map mode and lighting without errors', async () => {
+    // Every mode and lighting goes through the canvas and a read-back; nothing reads the canvas, so a
+    // small one (same aspect) does: in software rendering, full-size frames made up most of the time.
+    container.style.width = '200px';
+    container.style.height = '150px';
     const mounted = await mount();
     for (const lighting of ['sun', 'even'] as const) {
       mounted.setLighting(lighting);

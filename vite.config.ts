@@ -22,6 +22,9 @@ function browserProject(backend: 'webgl2' | 'webgpu') {
       name: `browser-${backend}`,
       include: ['src/**/*.browser.test.ts'],
       provide: { backend },
+      // CI renders in software, beside the generator tests: its heaviest browser tests take 12 to 15 s
+      // there (3 to 5 s on a 4-core machine), at the 15 s default.
+      testTimeout: 30_000,
       browser: {
         enabled: true,
         headless: true,

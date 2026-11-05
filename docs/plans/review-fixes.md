@@ -72,6 +72,12 @@ Fix (to decide): label the bar from the stage being shown while watching.
 
 Options: state the guarantee as per engine in `docs/decisions.md`, or give the generator its own implementations of those functions.
 
+### R12 CI fails on most runs, `main` included (high, tooling)
+
+Four of the first five CI runs failed, both on `main` among them, always on one browser test: `switches every map mode and lighting without errors` in `src/app/app.browser.test.ts` timed out at Vitest's 15 s default; the run that passed took it 14.3 s. CI has no GPU and renders WebGL2 in software, beside the generator tests on the same cores: there the test runs about three times slower than on a 4-core machine (4.5 s), and the full-size 800 × 600 canvas frames it draws but never reads made up most of its time. The next heaviest browser test (AC2, same data hash for the same seed) takes 12.2 s there.
+
+Fix: draw that test on a small canvas (its 64 × 64 read-backs, which it checks, keep the same aspect), and give the browser projects a 30 s timeout as the `planet` project has 20 s, so CI's slowness has room without anything skipped.
+
 ### R11 Small doc mismatches (low)
 
 `docs/generation.md` says half of the rain over land evaporates again; `RECYCLING` in `stages/climate.ts` is 0.6. Its climate figures (27 °C at the equator and so on) are wrong until R1 is fixed.
@@ -82,6 +88,7 @@ The cube-sphere maths (face axes, edge crossings, neighbour tables, cell areas, 
 
 ## Checklist
 
+- [x] R12 A small canvas for the map-mode browser test, 30 s for browser tests (the test: 4.5 s to 3.2 s locally).
 - [x] R3 Merge held snapshots in the worker; test with snapshots of different layers.
 - [x] R4 Hotspot chains downstream of the plate's motion; test; fix `docs/generation.md`.
 - [x] R5 Gallery links always carry the resolution; test.
