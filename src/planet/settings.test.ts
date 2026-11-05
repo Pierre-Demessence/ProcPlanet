@@ -66,6 +66,13 @@ describe('uRL', () => {
     expect(new URLSearchParams(reverted).has('webgl')).toBe(true);
   });
 
+  it('writes the settings it is told to always write, even at their default', () => {
+    const search = new URLSearchParams(settingsToSearch(DEFAULT_SETTINGS, '', ['resolution']));
+    expect(search.get('res')).toBe(String(DEFAULT_SETTINGS.resolution));
+    expect(search.has('ocean')).toBe(false);
+    expect(search.get('seed')).toBe(String(DEFAULT_SETTINGS.seed));
+  });
+
   it('clamps out-of-range values and ignores unreadable ones (AC14)', () => {
     const settings = settingsFromSearch('?seed=9&ocean=250&res=100000&plates=abc&tilt=&rain=-4');
     expect(settings.seed).toBe(9);

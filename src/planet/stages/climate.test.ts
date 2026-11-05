@@ -64,6 +64,22 @@ describe('temperature (AC8)', () => {
     expect(bands[3]).toBeLessThan(-10);
   });
 
+  it('gives Earth\'s yearly means at sea level for Earth\'s tilt: 27 °C at the equator, 21 at 30°, 9 at 45°, -1 at 60°', () => {
+    const mean = annual(sea, 'temperature');
+    for (const [latitude, expected] of [[0, 27], [30, 21], [45, 9], [60, -1]] as const) {
+      const band = meanOver(mean, lat => Math.abs(Math.abs(lat) - latitude) < 2);
+      expect(Math.abs(band - expected), `${latitude}°: ${band.toFixed(1)} °C`).toBeLessThan(1);
+    }
+  });
+
+  it('keeps the yearly mean on that curve however far the seasons swing: inland it differs from the sea by its height only', () => {
+    // Land without sea swings three times as much as the sea; the mean of the two seasons must not move with it.
+    const land = annual(climateOf(() => 100), 'temperature');
+    const mean = annual(sea, 'temperature');
+    for (let cell = 0; cell < grid.cellCount; cell++)
+      expect(land[cell]! - mean[cell]!, `cell ${cell}`).toBeCloseTo(-LAPSE_RATE * 0.1, 2);
+  });
+
   it('is warmer in the summer hemisphere: the north in June, the south in December', () => {
     const north = (lat: number): boolean => lat > 40 && lat < 70;
     const south = (lat: number): boolean => lat < -40 && lat > -70;

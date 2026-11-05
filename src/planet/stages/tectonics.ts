@@ -362,7 +362,9 @@ function randomDirection(rng: () => number): Vec3 {
 
 /**
  * Mantle plumes: each makes a volcano where it is, trailed by a chain of older,
- * lower volcanoes opposite the plate's motion (Hawaii and the Emperor Seamounts).
+ * lower volcanoes that the plate has carried away from the plume, so they lie
+ * downstream, the way the plate moves (Hawaii and the Emperor Seamounts get
+ * older towards the north-west, the way the Pacific plate goes).
  */
 export function addHotspots(data: PlanetData, motions: readonly PlateMotion[], radius: number, rng: SeededRng, count: number): void {
   const { grid, layers } = data;
@@ -388,7 +390,8 @@ export function addHotspots(data: PlanetData, motions: readonly PlateMotion[], r
       });
       if (step === 0)
         break;
-      p = rotateAbout(p, motion.pole, -step);
+      // A positive turn about the pole is the plate's own motion (its velocity is the pole crossed with the position).
+      p = rotateAbout(p, motion.pole, step);
     }
   }
 }

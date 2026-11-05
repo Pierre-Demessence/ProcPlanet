@@ -450,6 +450,8 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   };
   const openGallery = (): void => {
     const query = new URLSearchParams(settingsToSearch(settings));
+    // The gallery generates many planets, at its own quick resolution whatever the app's; its menu changes it.
+    query.delete('res');
     query.set('mode', state.mapMode);
     query.set('light', state.lighting);
     window.open(`gallery.html?${query.toString()}`, '_blank');

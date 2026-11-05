@@ -23,9 +23,12 @@ export function chooseBackend(support: BackendSupport): Backend | null {
 /** What the current browser offers. WebGPU is judged by the API's presence; a missing adapter falls back at start-up. */
 export function detectSupport(forceWebGL: boolean): BackendSupport {
   const canvas = document.createElement('canvas');
+  const probe = canvas.getContext('webgl2');
+  // Released at once: browsers keep only a few WebGL contexts alive and drop the oldest past that.
+  probe?.getExtension('WEBGL_lose_context')?.loseContext();
   return {
     forceWebGL,
-    hasWebGL2: canvas.getContext('webgl2') !== null,
+    hasWebGL2: probe !== null,
     hasWebGPU: typeof navigator !== 'undefined' && 'gpu' in navigator,
   };
 }

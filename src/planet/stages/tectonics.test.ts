@@ -1,3 +1,5 @@
+import type { SeededRng } from '@pierre/ecs/modules/rng';
+
 import { makeSeededRng } from '@pierre/ecs/modules/rng';
 import { describe, expect, it } from 'vitest';
 
@@ -19,7 +21,7 @@ import {
 } from '../planet-data';
 import { normalizeSettings } from '../settings';
 import { reliefStage } from './relief';
-import { addHotspots, addOldBelts, buildTectonics, classifyBoundaries } from './tectonics';
+import { addHotspots, addOldBelts, buildTectonics, classifyBoundaries, plateVelocity } from './tectonics';
 
 // Synthetic two-plate worlds: the sphere split by the plane x = 0. The plates
 // turn in opposite senses about the z axis, so along the boundary the
@@ -185,6 +187,30 @@ describe('tectonic layers', () => {
       const expected = MOTIONS[data.layers.plate[cell]!]!.speed * Math.hypot(p.x, p.y);
       expect(speed).toBeCloseTo(expected, 3);
     }
+  });
+
+  it('trails a hotspot\'s older volcanoes downstream, the way the plate carried them', () => {
+    // One plate turning about the north pole: at (1, 0, 0) it moves towards -z, east.
+    const data = createPlanetData(grid);
+    const motion: PlateMotion = { density: 0.5, pole: { x: 0, y: 1, z: 0 }, speed: 5 };
+    const plume = { x: 1, y: 0, z: 0 };
+    const velocity = plateVelocity(motion, plume);
+    // The first two draws place the plume: the height 0.5 * 2 - 1 = 0, the angle 0, so (1, 0, 0).
+    const draws = [0.5, 0];
+    const rng: SeededRng = Object.assign(() => draws.shift() ?? 0.5, { state: 0 });
+    addHotspots(data, [motion], RADIUS, rng, 1);
+    let downstream = 0;
+    for (let cell = 0; cell < grid.cellCount; cell++) {
+      const dx = directions[cell * 3]! - plume.x;
+      const dy = directions[cell * 3 + 1]! - plume.y;
+      const dz = directions[cell * 3 + 2]! - plume.z;
+      // Past the active volcano's own reach, every raised cell belongs to an older one.
+      if (data.layers.uplift[cell]! <= 0 || Math.hypot(dx, dy, dz) * RADIUS < 300_000)
+        continue;
+      expect(dx * velocity.x + dy * velocity.y + dz * velocity.z, `cell ${cell}`).toBeGreaterThan(0);
+      downstream++;
+    }
+    expect(downstream).toBeGreaterThan(5);
   });
 
   it('adds hotspot chains and old belts without touching anything but uplift and volcanism', () => {

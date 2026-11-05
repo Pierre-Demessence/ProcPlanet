@@ -25,9 +25,17 @@ const RAD = Math.PI / 180;
 const SEASONS = 2;
 const JUNE = 0;
 
-/** Sea-level annual mean temperature against the annual mean sunlight (equator at the equinox = 1): points of a broken line. */
-const ANNUAL_TEMPERATURE: readonly (readonly [number, number])[] = [[0, -60], [0.41, -24], [0.63, -1], [0.79, 9], [0.93, 21], [1, 27]];
-/** Degrees per unit of sunlight above 1 (a strongly tilted planet's tropics). */
+/**
+ * Earth's sea-level yearly mean temperature by latitude, as (degrees of latitude, °C): the curve the
+ * yearly mean is fitted to. `ANNUAL_TEMPERATURE` places each point at the sunlight its latitude gets
+ * at Earth's tilt.
+ */
+const EARTH_YEARLY_MEANS: readonly (readonly [number, number])[] = [[90, -24], [60, -1], [45, 9], [30, 21], [0, 27]];
+/** Earth's axial tilt in degrees, the tilt those yearly means belong to. */
+const EARTH_TILT = 23.44;
+/** Yearly mean in degrees where no sunlight falls at all. */
+const SUNLESS_C = -60;
+/** Degrees per unit of yearly sunlight above what Earth's equator gets (an upright planet's equator, a strongly tilted one's tropics). */
 const HOT_SLOPE = 20;
 /** Seasonal swing in degrees per unit of sunlight difference over the sea and, far inland, over land. */
 const SWING_SEA = 10;
@@ -137,10 +145,24 @@ function tableAt(table: Float64Array, latitude: number): number {
   return table[below]! * (1 - share) + table[below + 1]! * share;
 }
 
+/**
+ * Sea-level yearly mean temperature against the yearly mean sunlight: the points of a broken line, from
+ * no sunlight at all to Earth's equator. They are placed with the sunlight tables themselves, so the
+ * line and its input share one scale (equator at the equinox = 1, where Earth's equator gets 0.96 a year).
+ */
+const ANNUAL_TEMPERATURE: readonly (readonly [number, number])[] = (() => {
+  const { annual } = sunlightTables(EARTH_TILT);
+  const points: [number, number][] = [[0, SUNLESS_C]];
+  for (const [latitude, temperature] of EARTH_YEARLY_MEANS)
+    points.push([tableAt(annual, latitude), temperature]);
+  return points;
+})();
+
 /** Sea-level annual mean temperature for the annual mean sunlight. */
 export function annualTemperature(sunlight: number): number {
-  if (sunlight >= 1)
-    return 27 + HOT_SLOPE * (sunlight - 1);
+  const [topSun, topTemperature] = ANNUAL_TEMPERATURE.at(-1)!;
+  if (sunlight >= topSun)
+    return topTemperature + HOT_SLOPE * (sunlight - topSun);
   for (let k = 1; k < ANNUAL_TEMPERATURE.length; k++) {
     const [upperSun, upperTemp] = ANNUAL_TEMPERATURE[k]!;
     if (sunlight <= upperSun) {
@@ -148,7 +170,7 @@ export function annualTemperature(sunlight: number): number {
       return lowerTemp + (upperTemp - lowerTemp) * (sunlight - lowerSun) / (upperSun - lowerSun);
     }
   }
-  return 27;
+  return topTemperature;
 }
 
 /** Zonal wind (towards the east) of the circulation cells at an angular distance from the thermal equator, in degrees. */
@@ -410,9 +432,15 @@ export const climateStage: Stage = {
       const onLand = elevation >= 0;
       const swing = SWING_SEA + (SWING_LAND - SWING_SEA) * (onLand ? inland[cell]! : 0);
       const lapse = onLand ? LAPSE_RATE * elevation / 1000 : 0;
+      const juneSun = tableAt(tables.june, latitude);
+      const decemberSun = tableAt(tables.june, -latitude);
+      // Each season swings away from the mean of the two, so the two average to the fitted yearly mean.
+      // (From the yearly mean sunlight they would not: polar night is dark the whole winter, so the two
+      // solstices get more sunlight on average than the year does, and polar land would come out warm.)
+      const middleSun = (juneSun + decemberSun) / 2;
       for (let season = 0; season < SEASONS; season++) {
-        const sun = tableAt(tables.june, season === JUNE ? latitude : -latitude);
-        temperatures[season]![cell] = Math.min(60, Math.max(-70, base + swing * (sun - annual) + current[cell]! - lapse));
+        const sun = season === JUNE ? juneSun : decemberSun;
+        temperatures[season]![cell] = Math.min(60, Math.max(-70, base + swing * (sun - middleSun) + current[cell]! - lapse));
       }
     }
     context.progress(0.3);

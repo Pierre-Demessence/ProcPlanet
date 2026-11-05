@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { DEFAULT_SETTINGS } from '@/planet/settings';
+
 import { GALLERY_DEFAULT_COUNT, GALLERY_MAX_COUNT, GALLERY_RESOLUTION, galleryParams, gallerySearch, tileSeed } from './params';
 
 describe('gallery parameters', () => {
@@ -29,6 +31,14 @@ describe('gallery parameters', () => {
   it('share the app\'s settings keys and clamp them like the app does', () => {
     const { settings } = galleryParams('?ocean=40&plates=500&res=128');
     expect(settings).toMatchObject({ oceanCoverage: 40, plateCount: 40, resolution: 128 });
+  });
+
+  it('round-trip every resolution, the app\'s default included', () => {
+    for (const resolution of [64, GALLERY_RESOLUTION, 128, DEFAULT_SETTINGS.resolution, 512]) {
+      const params = galleryParams(`?res=${resolution}`);
+      expect(params.settings.resolution).toBe(resolution);
+      expect(galleryParams(gallerySearch(params)).settings.resolution).toBe(resolution);
+    }
   });
 
   it('round-trip through the query string, keeping other parameters', () => {

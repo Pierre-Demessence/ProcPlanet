@@ -150,7 +150,9 @@ describe('globe viewer', () => {
   it('keeps drawing frames on its loop and reports the frame rate', async () => {
     await mount(1, true);
     const stats = container.querySelector('[data-testid="stats"]')!;
-    await vi.waitFor(() => expect(stats.textContent).toMatch(/[1-9]\d* fps/));
+    // The first frames that draw the globe compile its shaders: in software rendering (CI) they take
+    // about 2 s, past the default second of waiting, before the loop settles at a few frames a second.
+    await vi.waitFor(() => expect(stats.textContent).toMatch(/[1-9]\d* fps/), { timeout: 10_000 });
     expect(errors).toEqual([]);
   });
 
@@ -328,6 +330,10 @@ describe('globe viewer', () => {
   });
 
   it('switches every map mode and lighting without errors', async () => {
+    // Every mode and lighting goes through the canvas and a read-back; nothing reads the canvas, so a
+    // small one (same aspect) does: in software rendering, full-size frames made up most of the time.
+    container.style.width = '200px';
+    container.style.height = '150px';
     const mounted = await mount();
     for (const lighting of ['sun', 'even'] as const) {
       mounted.setLighting(lighting);

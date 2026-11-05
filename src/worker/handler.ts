@@ -19,10 +19,14 @@ export interface WorkerHost {
 
 type RunPipeline = (settings: GenerateRequest['settings'], emit: (event: PipelineEvent) => void) => unknown;
 
+type SnapshotEvent = Extract<PipelineEvent, { type: 'snapshot' }>;
+
 /**
  * Handles one request: runs the pipeline and posts its events, thinned to the
- * snapshot and progress rates. The newest snapshot held back is posted when the
- * next stage starts, so a stage's last state is not lost. A failure is posted as an error.
+ * snapshot and progress rates. Snapshots held back are merged, the newest copy
+ * of each layer winning, so a snapshot of other layers never makes them lost;
+ * they go out with the next snapshot that is due, or when the next stage
+ * starts, so a stage's last state is not lost either. A failure is posted as an error.
  */
 export function handleRequest(request: unknown, host: WorkerHost, run: RunPipeline = runPipeline): void {
   if (!isGenerateRequest(request)) {
@@ -32,21 +36,23 @@ export function handleRequest(request: unknown, host: WorkerHost, run: RunPipeli
   const send = (response: WorkerResponse): void => host.post(response, transferablesOf(response));
   let lastSnapshotAt = Number.NEGATIVE_INFINITY;
   let lastProgressAt = Number.NEGATIVE_INFINITY;
-  let held: PipelineEvent | null = null;
+  let held: SnapshotEvent | null = null;
   try {
     run(request.settings, (event) => {
       const now = host.now();
       switch (event.type) {
-        case 'snapshot':
+        case 'snapshot': {
+          const merged: SnapshotEvent = held ? { ...event, layers: { ...held.layers, ...event.layers } } : event;
           if (now - lastSnapshotAt >= SNAPSHOT_INTERVAL_MS) {
             held = null;
             lastSnapshotAt = now;
-            send(event);
+            send(merged);
           }
           else {
-            held = event;
+            held = merged;
           }
           break;
+        }
         case 'progress':
           if (now - lastProgressAt >= PROGRESS_INTERVAL_MS) {
             lastProgressAt = now;
