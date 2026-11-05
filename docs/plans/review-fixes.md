@@ -84,7 +84,8 @@ The cube-sphere maths (face axes, edge crossings, neighbour tables, cell areas, 
 
 - [x] R3 Merge held snapshots in the worker; test with snapshots of different layers.
 - [x] R4 Hotspot chains downstream of the plate's motion; test; fix `docs/generation.md`.
-- [ ] R5 Gallery links always carry the resolution; test.
+- [x] R5 Gallery links always carry the resolution; test.
+- Decided during the run: "Open gallery (dev)" opens the gallery at its own resolution (96), whatever the app's, instead of carrying the app's resolution. Why: the gallery generates a dozen planets and its default is chosen for speed; before, a planet at 512 opened twelve planets at 512 while one at 256 opened them at 96. Alternative: always carry the app's resolution, as the M1.8 note "with the current settings" reads. Change: `openGallery` in `src/app/app.ts`.
 - [ ] R1 and R2 Yearly mean temperature on its Earth fit, seasons centred on it; test; re-measure the biome, ice and rain shares; update `docs/generation.md` and B14 and B16 (R11 with it).
 - [ ] R7 Plates legend shade.
 - [ ] R6 Face-edge slope samples.

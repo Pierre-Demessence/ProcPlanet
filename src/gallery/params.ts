@@ -51,7 +51,9 @@ export function tileSeed(params: GalleryParams, index: number): number {
 
 /** The query string for the given parameters, leaving parameters that are not the gallery's own as in `baseSearch`. */
 export function gallerySearch(params: GalleryParams, baseSearch = ''): string {
-  const query = new URLSearchParams(settingsToSearch(params.settings, baseSearch));
+  // The gallery's default resolution is its own, not the app's, so it is always written: left out, the
+  // app's default (256) would read back as the gallery's.
+  const query = new URLSearchParams(settingsToSearch(params.settings, baseSearch, ['resolution']));
   for (const key of KEYS)
     query.delete(key);
   // The first seed is `from`, so the app's `seed` key would only repeat it.

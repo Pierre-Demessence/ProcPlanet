@@ -106,13 +106,15 @@ export function settingsFromSearch(search: string, base: Partial<Record<SettingN
 
 /**
  * The query string for a planet: the seed and every setting that differs from
- * its default. Parameters that are not settings (like `webgl`) stay as in `baseSearch`.
+ * its default, plus those in `alwaysWrite` whatever their value (for a page whose
+ * own defaults are not the app's). Parameters that are not settings (like
+ * `webgl`) stay as in `baseSearch`.
  */
-export function settingsToSearch(settings: PlanetSettings, baseSearch = ''): string {
+export function settingsToSearch(settings: PlanetSettings, baseSearch = '', alwaysWrite: readonly SettingName[] = []): string {
   const params = new URLSearchParams(baseSearch);
   for (const name of SETTING_NAMES) {
     const key = URL_KEYS[name];
-    if (name === 'seed' || settings[name] !== DEFAULT_SETTINGS[name])
+    if (name === 'seed' || alwaysWrite.includes(name) || settings[name] !== DEFAULT_SETTINGS[name])
       params.set(key, String(settings[name]));
     else
       params.delete(key);
