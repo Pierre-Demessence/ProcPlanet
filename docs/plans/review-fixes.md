@@ -1,6 +1,6 @@
 # Review fixes
 
-Status: findings of a whole-project review (code, formulas, architecture, design), most important fixed first; the checklist at the end says what is done.
+Status: findings of a whole-project review (code, formulas, architecture, design). R1 to R8, R11 and R12 are fixed; R9 and R10 wait for Pierre's decision; the biome and rain thresholds the temperature fix moved wait for the M1.9 tuning (B14, B16). The checklist at the end has the details.
 
 ## Goal
 
