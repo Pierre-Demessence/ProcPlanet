@@ -1,6 +1,7 @@
 import { PerspectiveCamera } from 'three/webgpu';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
+import { BIOME_HOT_DESERT, BIOME_NONE, BIOME_OCEAN, BIOME_SAVANNA, BIOME_SEA_ICE, BIOME_TEMPERATE_FOREST, BIOME_TROPICAL_RAINFOREST, BIOME_TUNDRA } from '@/planet/biomes';
 import { CubeSphereGrid } from '@/planet/grid';
 import { generatePlanet } from '@/planet/pipeline';
 import { luminanceSpread, meanLuminance, readFrame } from '@/test/read-back';
@@ -8,6 +9,7 @@ import { luminanceSpread, meanLuminance, readFrame } from '@/test/read-back';
 import type { RendererHandle } from './renderer';
 
 import { Globe } from './globe';
+import { BIOME_COLORS } from './palettes';
 import { createRenderer } from './renderer';
 
 // Renderer checks on small synthetic planets, read back through a render target.
@@ -428,5 +430,97 @@ describe('water and ice in the elevation mode', () => {
     expect(differing(cleared, dry)).toBe(0);
     globe.setMapMode('plates');
     expect(differing(await frame(), hidden)).toBe(0);
+  });
+});
+
+describe('biomes mode', () => {
+  const count = grid.cellCount;
+  const size = 64;
+  type Pixels = Awaited<ReturnType<typeof readFrame>>;
+
+  /** A flat world of one height and one biome everywhere, in even lighting. */
+  function biomeWorld(metres: number, biome: number): void {
+    globe.clearWater();
+    globe.setLayers({ biome: new Uint8Array(count).fill(biome), elevation: new Float32Array(count).fill(metres), lake: new Uint32Array(count), surface: new Uint8Array(count) });
+    globe.setMapMode('biomes');
+    globe.setLighting('even');
+  }
+
+  const frame = async (): Promise<Pixels> => readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), size);
+  const centre = async (): Promise<number[]> => {
+    const shot = await frame();
+    const at = ((size / 2) * shot.width + size / 2) * 4;
+    return [shot.pixels[at]!, shot.pixels[at + 1]!, shot.pixels[at + 2]!];
+  };
+  const distance = (a: number[], b: number[]): number => Math.hypot(...a.map((value, k) => value - b[k]!));
+  const sum = (rgb: number[]): number => rgb[0]! + rgb[1]! + rgb[2]!;
+
+  it('colours the land by biome: a rainforest is green, a hot desert is sand', async () => {
+    biomeWorld(200, BIOME_TROPICAL_RAINFOREST);
+    const forest = await centre();
+    biomeWorld(200, BIOME_HOT_DESERT);
+    const desert = await centre();
+    expect(distance(forest, desert)).toBeGreaterThan(80);
+    expect(forest[1]).toBeGreaterThan(forest[0]!);
+    expect(forest[1]).toBeGreaterThan(forest[2]!);
+    expect(desert[0]).toBeGreaterThan(desert[2]! + 40);
+  });
+
+  it('shows the elevation colours on land the biome stage has not reached yet', async () => {
+    biomeWorld(200, BIOME_NONE);
+    const unclassified = await centre();
+    globe.setMapMode('elevation');
+    const elevation = await centre();
+    expect(distance(unclassified, elevation)).toBeLessThan(12);
+    biomeWorld(200, BIOME_SAVANNA);
+    expect(distance(await centre(), elevation)).toBeGreaterThan(40);
+  });
+
+  it('darkens the sea with depth, and shows sea ice paler than the sea', async () => {
+    biomeWorld(-50, BIOME_OCEAN);
+    const shallow = await centre();
+    biomeWorld(-6000, BIOME_OCEAN);
+    const deep = await centre();
+    expect(sum(shallow)).toBeGreaterThan(sum(deep) * 1.5);
+    biomeWorld(-6000, BIOME_SEA_ICE);
+    expect(sum(await centre())).toBeGreaterThan(sum(deep) * 2);
+    // The depth range is a look knob: the same water is darker when the range is shorter.
+    biomeWorld(-1500, BIOME_OCEAN);
+    const before = await centre();
+    globe.setOceanDepth(1500);
+    const after = await centre();
+    globe.setOceanDepth(5000);
+    expect(sum(after)).toBeLessThan(sum(before));
+  });
+
+  it('takes the biome colours from the palette it is given', async () => {
+    biomeWorld(200, BIOME_TUNDRA);
+    const before = await centre();
+    globe.setBiomeColors({ [BIOME_TUNDRA]: 0xFF0000 });
+    const after = await centre();
+    globe.setBiomeColors({ [BIOME_TUNDRA]: BIOME_COLORS[BIOME_TUNDRA]! });
+    expect(after[0]).toBeGreaterThan(after[1]! + 100);
+    expect(distance(before, after)).toBeGreaterThan(80);
+    expect(distance(await centre(), before)).toBeLessThan(3);
+  });
+
+  it('draws rivers in the biomes mode as in the elevation mode, and not in the plates mode', async () => {
+    const receiver = Int32Array.from({ length: count }, (_, cell) => grid.neighbor(cell, 0));
+    const rivers = (discharge: number): void => {
+      biomeWorld(100, BIOME_TEMPERATE_FOREST);
+      globe.setLayers({ discharge: new Float32Array(count).fill(discharge), receiver });
+    };
+    const bigFrame = async (): Promise<Pixels> => readFrame(handle.renderer, globe.scene, cameraFrom(0, 0, 1), 256);
+    const differing = (a: Pixels, b: Pixels): number => a.pixels.reduce((total, value, k) => total + (Math.abs(value - b.pixels[k]!) > 30 ? 1 : 0), 0);
+    rivers(0);
+    const dry = await bigFrame();
+    rivers(1e5);
+    const wet = await bigFrame();
+    expect(differing(dry, wet)).toBeGreaterThan(100);
+    globe.setMapMode('plates');
+    const plates = await bigFrame();
+    globe.clearWater();
+    globe.setLayers({ elevation: new Float32Array(count).fill(100) });
+    expect(differing(await bigFrame(), plates)).toBe(0);
   });
 });

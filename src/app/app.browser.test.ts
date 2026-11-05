@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import '@/style.css';
 import type { PlanetSettings } from '@/planet/settings';
 
+import { BIOME_TUNDRA, BIOMES } from '@/planet/biomes';
 import { generatePlanet } from '@/planet/pipeline';
 import { hashPlanetLayers } from '@/planet/planet-data';
 import { settingsFromSearch } from '@/planet/settings';
@@ -232,12 +233,13 @@ describe('globe viewer', () => {
     const rect = mounted.canvas.getBoundingClientRect();
     mounted.canvas.dispatchEvent(pointer('pointermove', rect.left + 400, rect.top + 300));
     mounted.renderFrame();
-    expect(mounted.readoutText()).toMatch(/(Elevation|Depth) \d+ m · Plate \d+ · (Continental|Oceanic) crust/);
+    expect(mounted.readoutText()).toMatch(/(Elevation|Depth) \d+ m · Biome: [A-Za-z ]+ · Plate \d+ · (Continental|Oceanic) crust/);
   });
 
   it('shows the legend of the map mode on screen, naming every colour and line (AC11, AC15)', async () => {
     const mounted = await mount();
     const legend = container.querySelector('[data-testid="legend"]')!;
+    mounted.setMapMode('elevation');
     expect(legend.textContent).toContain('Elevation');
     expect(legend.textContent).toMatch(/Deep ocean/);
     mounted.setMapMode('plates');
@@ -246,6 +248,35 @@ describe('globe viewer', () => {
     // Boundary types show a sample of their line style, not only a colour.
     expect(legend.querySelectorAll('svg line[stroke-dasharray]').length).toBeGreaterThanOrEqual(4);
     expect(legend.querySelectorAll('.hud-legend-row').length).toBeGreaterThan(6);
+    expect(errors).toEqual([]);
+  });
+
+  it('opens on the biomes mode, names the biome under the cursor and lists every biome in the legend (AC11, AC15)', async () => {
+    const mounted = await mount();
+    const legend = container.querySelector('[data-testid="legend"]')!;
+    expect(legend.textContent).toContain('Biomes');
+    for (const biome of BIOMES)
+      expect(legend.textContent, biome.name).toContain(biome.name);
+    expect(legend.querySelectorAll('svg line').length).toBe(1);
+    const rect = mounted.canvas.getBoundingClientRect();
+    mounted.canvas.dispatchEvent(pointer('pointermove', rect.left + 400, rect.top + 300));
+    mounted.renderFrame();
+    expect(mounted.readoutText()).toMatch(/Biome: [A-Z][A-Za-z ]+/);
+    expect(errors).toEqual([]);
+  });
+
+  it('changes a biome colour from the panel, on the globe and in the legend', async () => {
+    const mounted = await mount(1, false, true);
+    const setBiomeColors = vi.spyOn(mounted.globe, 'setBiomeColors');
+    const picker = control('Tundra').querySelector<HTMLInputElement>('input[type="color"]')!;
+    picker.value = '#ff0000';
+    picker.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(setBiomeColors).toHaveBeenCalled();
+    expect(setBiomeColors.mock.calls.at(-1)![0][BIOME_TUNDRA]).toBe(0xFF0000);
+    const legend = container.querySelector('[data-testid="legend"]')!;
+    const row = [...legend.querySelectorAll<HTMLElement>('.hud-legend-row')].find(element => element.textContent?.startsWith('Tundra'))!;
+    expect(row.querySelector<HTMLElement>('.hud-legend-swatch')!.style.background).toBe('rgb(255, 0, 0)');
+    mounted.renderFrame();
     expect(errors).toEqual([]);
   });
 
@@ -379,7 +410,7 @@ describe('generation', () => {
     const modes = spyOnMapModes(mounted);
     mounted.applySettings({ seed: 2 });
     await mounted.whenIdle();
-    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'elevation', 'precipitation', 'elevation', 'grid']);
+    expect(modes).toEqual(['plates', 'elevation', 'precipitation', 'elevation', 'precipitation', 'elevation', 'biomes', 'grid']);
   });
 
   it('applies only the final result when watching is off (AC4)', async () => {

@@ -14,7 +14,7 @@ import type { WorkerFactory } from '@/worker/client';
 
 import { CubeSphereGrid } from '@/planet/grid';
 import { hashPlanetLayers } from '@/planet/planet-data';
-import { normalizeSettings, searchHasSeed, settingsEqual, settingsFromJson, settingsFromSearch, settingsToJson } from '@/planet/settings';
+import { normalizeSettings, searchHasSeed, settingsEqual, settingsFromJson, settingsFromSearch, settingsToJson, settingsToSearch } from '@/planet/settings';
 import { chooseBackend, detectSupport } from '@/render/backend';
 import { Globe } from '@/render/globe';
 import { legendFor } from '@/render/palettes';
@@ -28,6 +28,7 @@ import type { WatchAction } from './watch';
 
 import { GlobeCamera } from './globe-camera';
 import { createHud, READOUT_HINT } from './hud';
+import { assignLook, biomeColorsById, defaultLook, lookFromJson, lookToJson } from './look';
 import { createPanel } from './panel';
 import { formatReadout, readoutAt } from './readout';
 import { windowUrl, writeSettings } from './url-state';
@@ -135,7 +136,8 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     axialTilt: settings.axialTilt,
     lighting: 'sun' as Lighting,
     continentFragmentation: settings.continentFragmentation,
-    mapMode: 'elevation' as MapMode,
+    look: defaultLook(),
+    mapMode: 'biomes' as MapMode,
     mountainHeight: settings.mountainHeight,
     oceanCoverage: settings.oceanCoverage,
     plateCount: settings.plateCount,
@@ -162,7 +164,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
   // Every change of what the globe shows goes through here, so the legend always matches it.
   const showMode = (mode: MapMode): void => {
     globe.setMapMode(mode);
-    hud.setLegend(legendFor(mode, state.season));
+    hud.setLegend(legendFor(mode, state.season, biomeColorsById(state.look)));
   };
   const setMapMode = (mode: MapMode): void => {
     state.mapMode = mode;
@@ -177,7 +179,15 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
     globe.setSeason(season);
     showMode(state.mapMode);
   };
+  // The look knobs and the biome colours reach the globe and the legend through here.
+  const applyLook = (): void => {
+    globe.setBiomeColors(biomeColorsById(state.look));
+    globe.setReliefShading(state.look.reliefShading);
+    globe.setOceanDepth(state.look.oceanDepth);
+    showMode(state.mapMode);
+  };
   globe.setSeason(state.season);
+  applyLook();
   setMapMode(state.mapMode);
   setLighting(state.lighting);
 
@@ -410,9 +420,54 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
       hud.toast('The clipboard does not hold planet settings.', { alert: true });
   };
 
+  const copyLook = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(lookToJson(state.look));
+      hud.toast('Look copied.');
+    }
+    catch {
+      hud.toast('The clipboard is not available here.', { alert: true });
+    }
+  };
+  const pasteLook = async (): Promise<void> => {
+    let text: string;
+    try {
+      text = await navigator.clipboard.readText();
+    }
+    catch {
+      hud.toast('The clipboard is not available here.', { alert: true });
+      return;
+    }
+    const pasted = lookFromJson(text);
+    if (!pasted) {
+      hud.toast('The clipboard does not hold a look.', { alert: true });
+      return;
+    }
+    assignLook(state.look, pasted);
+    panel?.refresh();
+    applyLook();
+  };
+  const openGallery = (): void => {
+    const query = new URLSearchParams(settingsToSearch(settings));
+    query.set('mode', state.mapMode);
+    query.set('light', state.lighting);
+    window.open(`gallery.html?${query.toString()}`, '_blank');
+  };
+  const resetLook = (): void => {
+    assignLook(state.look, defaultLook());
+    panel?.refresh();
+    applyLook();
+  };
+
   if (options.panel !== false) {
     panel = createPanel(state, {
       onCopy: () => void copySettings(),
+      onCopyLook: () => void copyLook(),
+      // The gallery page exists in development only (it is not part of the build).
+      onGallery: import.meta.env.DEV && url === windowUrl ? openGallery : undefined,
+      onLook: applyLook,
+      onPasteLook: () => void pasteLook(),
+      onResetLook: resetLook,
       onLighting: setLighting,
       onMapMode: setMapMode,
       onPaste: () => void pasteSettings(),

@@ -1,6 +1,6 @@
 # M1 Globe
 
-Status: M1.7 done and committed; next open item M1.8 Biomes and the first look.
+Status: M1.8 done and committed; next open item M1.9 Tuned defaults.
 
 ## Goal
 
@@ -156,12 +156,18 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 
 ### M1.8 Biomes and the first look
 
-- [ ] Biome stage with the starter biomes of the research doc: temperature and precipitation, refined by seasonality, altitude, drainage and special ground.
-- [ ] Biomes mode as the default look (stylized palette, relief shading, ocean depth, rivers); legend naming every biome; biome name in the hover readout; palette colors and look knobs in the panel.
-- [ ] Gallery: a dev-only `gallery.html` (never in the build, like ProcUniverse's `lab.html`) showing a grid of small globes for consecutive seeds in a chosen map mode, with the current settings, for judging variety and tuning.
-- [ ] Tests for AC10; `docs/generation.md` biomes section.
+- [x] Biome stage with the starter biomes of the research doc: temperature and precipitation, refined by seasonality, altitude, drainage and special ground.
+- [x] Biomes mode as the default look (stylized palette, relief shading, ocean depth, rivers); legend naming every biome; biome name in the hover readout; palette colors and look knobs in the panel.
+- [x] Gallery: a dev-only `gallery.html` (never in the build, like ProcUniverse's `lab.html`) showing a grid of small globes for consecutive seeds in a chosen map mode, with the current settings, for judging variety and tuning.
+- [x] Tests for AC10; `docs/generation.md` biomes section.
 - Visible after: the planet opens on its stylized biome view; the gallery page shows many seeds side by side.
 - Needs you: look at the gallery and at a few seeds in every map mode (at the end).
+- Decided during the run: the biome rules (`classifyLand` in `src/planet/biomes.ts`) are a Whittaker-style table over yearly mean temperature and yearly rain with first-pass numbers tuned to this climate, which is drier than Earth's (B14) and has mild seasons: the tree line is a warmest season under 7 °C (Earth: a warmest month under 10 °C), boreal forest is a yearly mean under 7 °C, tropical rainforest needs 1,000 mm a year (Earth: 2,000). Why: with Earth's figures several starter biomes (boreal forest, rainforest) covered almost nothing. Alternative: retune the climate first. Change: the constants at the top of `biomes.ts`; M1.9 tunes them with the climate (B16).
+- Decided during the run: the biome stage is the last stage (`biomes`, label Biomes) and writes a `biome` byte layer (0 means not classified yet); ice sheet and glacier are one biome (ice); a wetland is a mangrove when its yearly mean is at least 20 °C and the sea is within one cell, a marsh otherwise, so the wetlands M1.7 computed are drawn now. While watching it fills in face by face (six snapshots) over the elevation colours, shown in the biomes mode. Alternative: sweep by latitude, or fold wetlands into the water stage. Change: `stages/biomes.ts`, `STAGE_MAP_MODES`.
+- Decided during the run: the biomes mode is the default (`state.mapMode` in `app.ts`, first in `MAP_MODES`); the biome id travels in the blue byte of the water data texture and the colours come from a 32-slot half-float palette texture, so the panel can recolour a biome without rebuilding anything. The sea is its colour (the ocean biome's) darkened towards `oceanDepth` metres. Rivers are drawn in the biomes and elevation modes. Relief exaggeration stays in the elevation mode only (the river ribbons and arrows sit on the sphere). Alternative: exaggerate in the biomes mode too. Change: `displacedPosition` in `globe.ts`.
+- Decided during the run: the look knobs are a "Look" folder of the panel (relief shading, ocean depth range, one colour per biome) with Copy, Paste and Reset look buttons; the look is JSON of its own (`src/app/look.ts`, colours as `#RRGGBB` by biome name), separate from the settings JSON, so M1.9 can paste both. Alternative: one JSON for settings and look. Change: `look.ts`, `createPanel`.
+- Decided during the run: the gallery (`gallery.html`, `src/gallery/`) draws every globe with one renderer into an off-screen canvas and copies each picture to the 2D canvas of its tile, so the page holds one graphics context however many planets it shows; dragging turns all planets together; it generates 3 planets at a time in workers at 96 cells per face edge unless the URL says otherwise (`?from=<seed>&count=<n>&mode=&light=&res=`, plus the app's settings keys); the panel gets "Open gallery (dev)" (development only) that opens it with the current settings, map mode and lighting. `gallery.html` is not a Vite entry, so the build never contains it. Alternative: a context per tile, or lil-gui controls. Change: `src/gallery/gallery.ts`.
+- Decided during the run: the AC10 test runs 20 seeds at default settings but 64 cells per face edge (about 10 s), because the climate and the biome rules do not depend on the resolution. Alternative: 256, about a minute. Change: `stages/biomes.test.ts`.
 
 ### M1.9 Tuned defaults
 

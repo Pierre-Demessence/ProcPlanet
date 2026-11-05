@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { BIOMES } from '@/planet/biomes';
 import { BOUNDARY_NONE, UNASSIGNED_PLATE } from '@/planet/planet-data';
 
 import { MAP_MODES } from './globe';
-import { BOUNDARY_STYLES, dashIsOn, dashPeriod, DRAINAGE_RAMP, legendFor, lightnessOf, plateTintRgb, PRECIPITATION_RAMP, rampRgb, TEMPERATURE_RAMP, WIND_RAMP } from './palettes';
+import { BIOME_COLORS, BOUNDARY_STYLES, dashIsOn, dashPeriod, DRAINAGE_RAMP, legendFor, lightnessOf, plateTintRgb, PRECIPITATION_RAMP, rampRgb, TEMPERATURE_RAMP, WIND_RAMP } from './palettes';
 
 describe('legends (AC15)', () => {
   it('give every map mode a title and a label for every colour and line', () => {
@@ -138,5 +139,33 @@ describe('climate ramps', () => {
     expect(legendFor('wind').entries.some(entry => /arrow/i.test(entry.label))).toBe(true);
     // Modes that do not follow the seasons keep their titles.
     expect(legendFor('elevation', 'june').title).toBe('Elevation');
+  });
+});
+
+describe('biome colours and legend (AC10, AC11, AC15)', () => {
+  it('give every biome a colour of its own', () => {
+    for (const biome of BIOMES)
+      expect(BIOME_COLORS[biome.id], biome.name).toBeDefined();
+    const colors = BIOMES.map(biome => BIOME_COLORS[biome.id]);
+    expect(new Set(colors).size).toBe(colors.length);
+  });
+
+  it('name every biome in the legend, with a swatch of its colour, and the river as a line', () => {
+    const legend = legendFor('biomes');
+    expect(legend.title).toBe('Biomes');
+    for (const biome of BIOMES)
+      expect(legend.entries.some(entry => entry.swatch !== undefined && entry.label.startsWith(biome.name)), biome.name).toBe(true);
+    expect(legend.entries.some(entry => entry.dash !== undefined && /river/i.test(entry.label))).toBe(true);
+    const swatches = legend.entries.flatMap(entry => entry.swatch === undefined ? [] : [entry.swatch]);
+    expect(new Set(swatches).size).toBe(swatches.length);
+  });
+
+  it('draw the legend swatches from the colours it is given', () => {
+    const legend = legendFor('biomes', 'annual', { ...BIOME_COLORS, [BIOMES[0]!.id]: 0x112233 });
+    expect(legend.entries[0]!.swatch).toBe('#112233');
+  });
+
+  it('keep the seasons out of the biomes legend title', () => {
+    expect(legendFor('biomes', 'june').title).toBe('Biomes');
   });
 });

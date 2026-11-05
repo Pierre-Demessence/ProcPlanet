@@ -1,6 +1,6 @@
 # Generation
 
-How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does. A later stage (biomes) adds its section as it lands.
+How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does.
 
 A run is a list of stages, each reading the layers before it and writing its own (`pipeline.ts`). Each stage draws from its own random stream, seeded by hashing the planet seed with the stage name, so tuning one stage never reshuffles another. Distances are in metres along the surface, speeds in centimetres per year, heights in metres.
 
@@ -85,6 +85,25 @@ The water stage (`stages/water.ts`) runs last, on the eroded ground and the fina
 4. **Crossing points.** Where a river crosses the edge shared by two neighbour cells is `crossingPoint` (`crossing.ts`): a point on that edge between a quarter and three quarters of its length, at a position hashed from the seed and the unordered pair, so both cells (and the zoom levels) agree. The globe draws each river cell as a ribbon from its centre through that point to its receiver's centre, widening with discharge (`render/rivers.ts`).
 5. **Surface cover** (`surface`, one value per cell). Sea at or below -15 °C yearly mean is sea ice. Land outside lakes at or below -10 °C is ice, in connected patches: 500,000 km² or more is an ice sheet, less a glacier. The bed of a closed lake with under 250 mm of rain a year is a salt flat. Unfrozen land above 0 °C with at least 100 mm of runoff and a slope to its receiver of at most 0.0002 is a wetland.
 
-While watching, the stage shows the elevation mode: first the rivers and lakes appear, then the ice and salt flats. The elevation mode draws lakes, ice sheets and glaciers, sea ice, salt flats and the river lines; the hover readout names the cover and the river's discharge. Wetlands are not drawn yet.
+While watching, the stage shows the elevation mode: first the rivers and lakes appear, then the ice and salt flats. The elevation mode draws lakes, ice sheets and glaciers, sea ice, salt flats and the river lines; the hover readout names the cover and the river's discharge. Wetlands show as marsh and mangrove in the biomes mode.
 
 Layers written: `runoff` (mm a year), `discharge` (m³/s), `surface` (`SURFACE_*`); the lakes table gains `closed`. The thresholds are first-pass numbers for M1.9.
+
+## Biomes
+
+The biome stage (`stages/biomes.ts`, with `biomes.ts`) runs last. It reads the final climate, the eroded ground and the special cover of the water stage, and writes one biome per cell (`biome`, ids `BIOME_*`). It changes no other layer. Colours are the renderers' business; the generator stops at ids and names.
+
+Each cell takes the first rule that fits:
+
+1. **Sea:** sea ice where the water stage froze it, ocean otherwise (a renderer shades the ocean by depth from `elevation`).
+2. **Lakes and ice:** a lake cell is a lake, or a salt flat when the water stage dried it out; ice sheets and glaciers are one biome, ice.
+3. **Wetlands:** a wetland of the water stage is a mangrove when its yearly mean is at least 20 °C and the sea is within one cell, a marsh otherwise.
+4. **Dry land** (`classifyLand`, a Whittaker-style reading of the yearly mean temperature against the yearly rain, refined by the seasons and the height):
+   - Ground at 5,000 m or more is bare rock. A warmest season (the hotter solstice's three-month mean) under 7 °C is above the tree line: cold desert if the rain is under the desert limit, otherwise alpine at 1,200 m or more (bare rock when the yearly mean is under -4 °C) and tundra below.
+   - **Deserts:** rain under `120 + 7 T` mm a year (`T` the yearly mean, at least 0) is a desert, hot at 18 °C or more and cold below. Up to twice that limit is dry shrubland.
+   - **Tropical** land (coldest season at least 15 °C, yearly mean at least 20 °C): rainforest with at least 1,000 mm a year and no dry month (under 40 mm a month at either solstice); tropical dry forest with at least 700 mm otherwise; savanna below that.
+   - **The rest:** boreal forest under a yearly mean of 7 °C; Mediterranean shrubland between 9 and 22 °C with at most 900 mm a year and a warm-season month under 25 mm and under 30% of the cool-season month's rain; temperate rainforest with at least 1,000 mm, a coldest season of 0 °C or more and a yearly mean under 20 °C; temperate forest with at least three times the desert limit; temperate grassland below that.
+
+The rain figures are tuned to this generator's climate, which is drier than Earth's (B14), and the tree line to its mild seasons (the solstice seasons differ by only a few degrees); M1.9 tunes them with the climate. Across 20 seeds at a coarse grid every starter biome appears. On the seeds tried, land is roughly: ice 13%, dry shrubland 20%, tundra 12%, tropical dry forest 10%, grassland 9%, cold desert 8%, boreal forest 6%, marsh 4%, temperate forest 4%, mangrove 2%, temperate rainforest 3%, savanna 3%, hot desert 1.5%, rainforest 1.7%, alpine 1%, Mediterranean shrubland under 1%.
+
+While watching, the stage fills the biomes in face by face (six snapshots), over the elevation colours. The biomes mode draws each biome as a flat colour from `BIOME_COLORS` (`render/palettes.ts`) with relief shading, the sea darkening with depth, and the rivers; the legend names every biome and the hover readout gives the biome of the point.

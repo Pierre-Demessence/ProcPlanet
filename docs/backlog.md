@@ -1,6 +1,6 @@
 # Backlog
 
-Next ID: B16
+Next ID: B18
 
 Everything not done yet. One line per item, with a `B<n>` ID that is never
 renumbered or reused, and a pointer (file plus function or component name, not
@@ -17,6 +17,8 @@ completes it, and bump `Next ID:` when adding one.
 
 - B12 Active coasts: continental crust is placed independently of the plates (as in the research recipe), so coastal ranges where ocean dives under a continent (boundary type 2, `classifyBoundaries` in `src/planet/stages/tectonics.ts`) are rare, about 1% of boundary cells. If planets lack Andes-like coasts, bias `placeContinents` towards convergent boundaries (M1.9 tuning).
 - B14 Climate tuning (M1.9): the climate constants in `src/planet/stages/climate.ts` are first-pass numbers. On the seeds tried, mid-latitude land gets about 390 mm a year (Earth: 600 and more) and 29% of the land between 15° and 35° counts as desert (under 250 mm a year; Earth: about 40%); rain on the ocean peaks near 1000 mm a year at the equator. The moisture sweep runs on at most 64 cells per face edge (`CLIMATE_RESOLUTION`); raise it if ranges narrower than about 150 km should cast rain shadows.
+- B16 Biome tuning (M1.9): the thresholds in `src/planet/biomes.ts` are first-pass numbers fitted to the current climate (see B14). On the seeds tried dry shrubland is about 20% of the land, Mediterranean shrubland under 1%, wetlands (marsh and mangrove together) about 5%, hot desert 1.5%; judge them in the gallery once the climate is tuned, and retune the biome rules with it.
+- B17 The river ribbons (`RIVER_LIFT` in `src/render/globe.ts`) sit just above the unit sphere, so with relief exaggeration above 0 in the elevation mode the raised land hides them. Lift the ribbons with the same radial displacement as the land, or hide them while the exaggeration is on.
 - B15 Erosion tuning (M1.9): the constants in `src/planet/stages/erosion.ts` (`EROSIVITY`, `UPLIFT_SHARE`, `MIN_LAKE_DEPTH_M`, `TALUS_SLOPE`) are first-pass numbers; judge valley density, lake count (about 10 to 17 per 256 planet) and the share of land that is lowland on several seeds in the elevation and drainage modes.
 - B1 Life at real speed: time controls (pause, real time, faster) so anything visible can happen at planet scale (walking 5 km/h around the equator takes about 11 months, a plane at 900 km/h about 45 hours); only life near the camera is simulated in full, the rest by a coarser, cheaper simulation.
 - B2 Shape the world by hand, like WorldBox's god powers and Fantasy World Manager's world editors.

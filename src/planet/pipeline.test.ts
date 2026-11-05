@@ -87,7 +87,7 @@ describe('events', () => {
   it('run in order: each stage starts, reports snapshots and progress, and the run ends with done', () => {
     const events = collect();
     expect(events[0]).toMatchObject({ count: STAGES.length, index: 0, stage: 'plates', type: 'stage-start' });
-    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief', 'climate', 'erosion', 'climate', 'water']);
+    expect(events.filter(event => event.type === 'stage-start').map(event => event.stage)).toEqual(['plates', 'relief', 'climate', 'erosion', 'climate', 'water', 'biomes']);
     expect(events.at(-1)?.type).toBe('done');
     expect(events.filter(event => event.type === 'done')).toHaveLength(1);
     const startAt = events.findIndex(event => event.type === 'stage-start');

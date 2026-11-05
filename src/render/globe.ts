@@ -9,6 +9,7 @@ import { BufferAttribute, BufferGeometry, Color, DataTexture, DataUtils, DoubleS
 import type { CubeSphereGrid } from '@/planet/grid';
 import type { PlanetLayers } from '@/planet/planet-data';
 
+import { BIOME_NONE, BIOME_OCEAN, BIOME_SEA_ICE } from '@/planet/biomes';
 import { EARTH_RADIUS_M } from '@/planet/constants';
 import { FACE_COUNT } from '@/planet/grid';
 import { SURFACE_GLACIER, SURFACE_ICE_SHEET, SURFACE_SALT_FLAT, SURFACE_SEA_ICE, UNASSIGNED_PLATE } from '@/planet/planet-data';
@@ -19,6 +20,7 @@ import { buildFaceMesh } from './face-mesh';
 import {
   ARROW_COLOR,
   ARROW_OUTLINE_COLOR,
+  BIOME_COLORS,
   BOUNDARY_LINE_COLOR,
   BOUNDARY_STYLES,
   dashPeriod,
@@ -36,12 +38,13 @@ import { buildPlateArrows } from './plate-arrows';
 import { buildRiverRibbons } from './rivers';
 import { buildWindArrows } from './wind-arrows';
 
-export type MapMode = 'drainage' | 'elevation' | 'grid' | 'plates' | 'precipitation' | 'temperature' | 'wind';
+export type MapMode = 'biomes' | 'drainage' | 'elevation' | 'grid' | 'plates' | 'precipitation' | 'temperature' | 'wind';
 export type Lighting = 'even' | 'sun';
 /** The seasons the climate modes show: around the June solstice, the December one, or the mean of both. */
 export type Season = 'annual' | 'december' | 'june';
 
 export const MAP_MODES: readonly { id: MapMode; label: string }[] = [
+  { id: 'biomes', label: 'Biomes' },
   { id: 'grid', label: 'Grid (faces and cells)' },
   { id: 'elevation', label: 'Elevation' },
   { id: 'plates', label: 'Plates' },
@@ -69,12 +72,17 @@ export const LIGHTINGS: readonly { id: Lighting; label: string }[] = [
   { id: 'even', label: 'Even' },
 ];
 
+/** Slots of the biome colour texture: more than the biome ids in use. */
+const BIOME_SLOTS = 32;
+/** Deep ocean in the biomes mode is the shallow water colour times this. */
+const OCEAN_DEEP_SHADE = 0.4;
+
 /** Light left on the night side, as a share of full daylight. */
 const NIGHT_AMBIENT = 0.12;
 /** Brightness of flat ground under even lighting. */
 const EVEN_BASE = 0.9;
 
-const MODE_IDS: Record<MapMode, number> = { drainage: 6, elevation: 1, grid: 0, plates: 2, precipitation: 4, temperature: 3, wind: 5 };
+const MODE_IDS: Record<MapMode, number> = { biomes: 7, drainage: 6, elevation: 1, grid: 0, plates: 2, precipitation: 4, temperature: 3, wind: 5 };
 
 /** Arrows are drawn as a wide light outline under a darker copy, just above the surface. */
 const ARROW_LAYERS = [
@@ -112,6 +120,7 @@ function createSharedUniforms(sun: Vector3, evenLight: Vector3) {
     evenLight: uniform(evenLight),
     exaggeration: uniform(0),
     mode: uniform(MODE_IDS.elevation),
+    oceanDepth: uniform(5000),
     relief: uniform(10),
     seasonDecember: uniform(0.5),
     seasonJune: uniform(0.5),
@@ -126,6 +135,8 @@ export class Globe {
   readonly scene = new Scene();
   private readonly arrowMeshes: Mesh[] = [];
   private readonly background = new Color();
+  private biome: Uint8Array | null = null;
+  private readonly biomePalette: DataTexture;
   private boundary: Uint8Array | null = null;
   private crust: Uint8Array | null = null;
   private readonly evenLight = new Vector3(0, 1, 0);
@@ -158,6 +169,8 @@ export class Globe {
     this.grid = grid;
     this.scene.background = this.background;
     this.shared = createSharedUniforms(this.sun, this.evenLight);
+    this.biomePalette = createBiomePalette();
+    this.setBiomeColors(BIOME_COLORS);
     for (let face = 0; face < FACE_COUNT; face++) {
       const mesh = new Mesh(createFaceGeometry(face));
       this.meshes.push(mesh);
@@ -196,6 +209,7 @@ export class Globe {
       (mesh.material as MeshBasicNodeMaterial).dispose();
     }
     this.disposeFaceMaterials();
+    this.biomePalette.dispose();
   }
 
   /** Switches to a grid of another resolution. The data textures are rebuilt empty: upload the layers again. */
@@ -205,7 +219,7 @@ export class Globe {
     this.grid = grid;
     this.plate = this.crust = this.boundary = this.velocityEast = this.velocityNorth = null;
     this.elevation = null;
-    this.discharge = this.lakeLayer = this.receiver = this.surface = null;
+    this.discharge = this.lakeLayer = this.receiver = this.surface = this.biome = null;
     this.rebuildRivers();
     Object.assign(this.climate, emptyClimate());
     for (const mesh of [...this.arrowMeshes, ...this.windArrowMeshes]) {
@@ -216,9 +230,9 @@ export class Globe {
     this.buildFaceMaterials();
   }
 
-  /** Forgets the lakes, rivers, ice and salt flats, so none of a previous planet shows while a new one is built. */
+  /** Forgets the lakes, rivers, ice, salt flats and biomes, so none of a previous planet shows while a new one is built. */
   clearWater(): void {
-    this.discharge = this.lakeLayer = this.receiver = this.surface = null;
+    this.discharge = this.lakeLayer = this.receiver = this.surface = this.biome = null;
     this.uploadWater();
     this.rebuildRivers();
   }
@@ -270,9 +284,10 @@ export class Globe {
     }
     if (layers.drainageArea)
       this.setDrainage(layers.drainageArea);
-    if (layers.lake || layers.surface) {
+    if (layers.lake || layers.surface || layers.biome) {
       this.lakeLayer = layers.lake ?? this.lakeLayer;
       this.surface = layers.surface ?? this.surface;
+      this.biome = layers.biome ?? this.biome;
       this.uploadWater();
     }
     if (layers.receiver || layers.discharge || layers.lake) {
@@ -335,13 +350,34 @@ export class Globe {
     this.shared.sunlit.value = lighting === 'sun' ? 1 : 0;
   }
 
+  /** Colours of the biomes mode, by biome id as 0xRRGGBB; ids left out keep their colour. */
+  setBiomeColors(colors: Readonly<Record<number, number>>): void {
+    const half = this.biomePalette.image.data as Uint16Array;
+    for (const [id, hex] of Object.entries(colors)) {
+      const slot = Number(id);
+      if (slot < 0 || slot >= BIOME_SLOTS)
+        continue;
+      const rgb = new Color(hex);
+      half[slot * 4] = DataUtils.toHalfFloat(rgb.r);
+      half[slot * 4 + 1] = DataUtils.toHalfFloat(rgb.g);
+      half[slot * 4 + 2] = DataUtils.toHalfFloat(rgb.b);
+      half[slot * 4 + 3] = DataUtils.toHalfFloat(1);
+    }
+    this.biomePalette.needsUpdate = true;
+  }
+
+  /** The depth in metres at which the sea reaches its darkest colour in the biomes mode. */
+  setOceanDepth(metres: number): void {
+    this.shared.oceanDepth.value = Math.max(1, metres);
+  }
+
   setMapMode(mode: MapMode): void {
     this.shared.mode.value = MODE_IDS[mode];
     for (const mesh of this.arrowMeshes)
       mesh.visible = mode === 'plates';
     for (const mesh of this.windArrowMeshes)
       mesh.visible = mode === 'wind';
-    this.riverMesh.visible = mode === 'elevation';
+    this.riverMesh.visible = mode === 'elevation' || mode === 'biomes';
   }
 
   /** Background behind the planet, as a CSS colour. */
@@ -386,7 +422,7 @@ export class Globe {
       drainage.needsUpdate = true;
       this.drainageTextures.push(drainage);
 
-      // Surface cover and lake flag of each cell, read without blending.
+      // Surface cover, lake flag and biome of each cell, read without blending.
       const water = new DataTexture(new Uint8Array(side * side * 4), side, side, RGBAFormat, UnsignedByteType);
       water.magFilter = NearestFilter;
       water.minFilter = NearestFilter;
@@ -405,7 +441,7 @@ export class Globe {
       }
 
       const material = new MeshBasicNodeMaterial();
-      material.colorNode = faceColor(face, data, tectonics, this.climateTextures[face]!, this.windTextures[face]!, drainage, water, this.grid.resolution, this.shared);
+      material.colorNode = faceColor(face, { biomePalette: this.biomePalette, climate: this.climateTextures[face]!, data, drainage, tectonics, water, wind: this.windTextures[face]! }, this.grid.resolution, this.shared);
       material.positionNode = displacedPosition(data, this.grid.resolution, this.shared);
       this.materials.push(material);
       this.meshes[face]!.material = material;
@@ -479,19 +515,22 @@ export class Globe {
     mesh.geometry = geometry;
   }
 
-  /** Writes the surface cover (red) and the lake flag (green) of every cell into the face textures. */
+  /** Writes the surface cover (red), the lake flag (green) and the biome (blue) of every cell into the face textures. */
   private uploadWater(): void {
     const side = this.grid.resolution + 2;
     const count = this.grid.cellCount;
     const surface = this.surface ?? new Uint8Array(count);
     const lakes = Uint8Array.from(this.lakeLayer ?? new Uint32Array(count), id => id > 0 ? 255 : 0);
+    const biome = this.biome ?? new Uint8Array(count).fill(BIOME_NONE);
     for (let face = 0; face < FACE_COUNT; face++) {
       const surfaces = buildBorderedFace(this.grid, face, surface);
       const flags = buildBorderedFace(this.grid, face, lakes);
+      const biomes = buildBorderedFace(this.grid, face, biome);
       const bytes = this.waterTextures[face]!.image.data as Uint8Array;
       for (let k = 0; k < side * side; k++) {
         bytes[k * 4] = surfaces[k]!;
         bytes[k * 4 + 1] = flags[k]!;
+        bytes[k * 4 + 2] = biomes[k]!;
         bytes[k * 4 + 3] = 255;
       }
       this.waterTextures[face]!.needsUpdate = true;
@@ -549,6 +588,16 @@ function rampNode(ramp: readonly { color: number; value: number }[], value: Node
   return result;
 }
 
+/** One colour per biome id, read without blending: linear red, green, blue as half floats. */
+function createBiomePalette(): DataTexture {
+  const palette = new DataTexture(new Uint16Array(BIOME_SLOTS * 4), BIOME_SLOTS, 1, RGBAFormat, HalfFloatType);
+  palette.magFilter = NearestFilter;
+  palette.minFilter = NearestFilter;
+  palette.generateMipmaps = false;
+  palette.needsUpdate = true;
+  return palette;
+}
+
 function emptyArrowGeometry(): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(0), 3));
@@ -583,8 +632,20 @@ function displacedPosition(data: DataTexture, resolution: number, shared: Shared
   })();
 }
 
+/** The data textures one face's colour function reads. */
+interface FaceTextures {
+  biomePalette: DataTexture;
+  climate: DataTexture;
+  data: DataTexture;
+  drainage: DataTexture;
+  tectonics: DataTexture;
+  water: DataTexture;
+  wind: DataTexture;
+}
+
 /** The TSL colour of one face: base colour of the active map mode times the active lighting. */
-function faceColor(face: number, data: DataTexture, tectonics: DataTexture, climate: DataTexture, wind: DataTexture, drainage: DataTexture, water: DataTexture, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+function faceColor(face: number, textures: FaceTextures, resolution: number, shared: SharedUniforms): Node<'vec3'> {
+  const { biomePalette, climate, data, drainage, tectonics, water, wind } = textures;
   return Fn(() => {
     const normal = normalize(positionLocal);
     const st = uv();
@@ -684,16 +745,30 @@ function faceColor(face: number, data: DataTexture, tectonics: DataTexture, clim
     const drained = texture(drainage, texel(s, t)).r;
     const drainageColor = select(drained.lessThan(0), ocean, rampNode(DRAINAGE_RAMP, drained));
 
+    // Biomes: flat colours by biome id, the sea darkening with depth. A land cell not classified yet (a watched
+    // run is still filling the biomes in) shows its elevation colour.
+    const biomeId = waterBytes.b.mul(255).round();
+    const biomeColor = texture(biomePalette, vec2(biomeId.add(0.5).div(BIOME_SLOTS), 0.5)).rgb;
+    const shallowSea = texture(biomePalette, vec2((BIOME_OCEAN + 0.5) / BIOME_SLOTS, 0.5)).rgb;
+    const sea = mix(shallowSea.mul(OCEAN_DEEP_SHADE), shallowSea, smoothstep(shared.oceanDepth.negate(), 0, h));
+    const biomesSea = select(biomeId.equal(BIOME_SEA_ICE), biomeColor, sea);
+    const biomesLand = select(biomeId.equal(BIOME_NONE), landColor, biomeColor);
+    const biomesColor = select(isLand, biomesLand, biomesSea);
+
     const base = select(
-      isElevation,
-      elevationColor,
+      shared.mode.equal(MODE_IDS.biomes),
+      biomesColor,
       select(
-        shared.mode.equal(MODE_IDS.plates),
-        platesColor,
+        isElevation,
+        elevationColor,
         select(
-          shared.mode.equal(MODE_IDS.temperature),
-          temperatureColor,
-          select(shared.mode.equal(MODE_IDS.precipitation), precipitationColor, select(shared.mode.equal(MODE_IDS.wind), windColor, select(shared.mode.equal(MODE_IDS.drainage), drainageColor, gridColor))),
+          shared.mode.equal(MODE_IDS.plates),
+          platesColor,
+          select(
+            shared.mode.equal(MODE_IDS.temperature),
+            temperatureColor,
+            select(shared.mode.equal(MODE_IDS.precipitation), precipitationColor, select(shared.mode.equal(MODE_IDS.wind), windColor, select(shared.mode.equal(MODE_IDS.drainage), drainageColor, gridColor))),
+          ),
         ),
       ),
     );

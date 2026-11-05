@@ -6,6 +6,7 @@ import { CubeSphereGrid } from './grid';
 import { copyLayers, createPlanetData } from './planet-data';
 import { stageRng } from './rng';
 import { normalizeSettings } from './settings';
+import { biomesStage } from './stages/biomes';
 import { climateStage } from './stages/climate';
 import { erosionStage } from './stages/erosion';
 import { platesStage } from './stages/plates';
@@ -28,7 +29,7 @@ export type PipelineEvent
 const finalClimateStage: Stage = { ...climateStage, label: 'Final climate' };
 
 /** The stages in order. */
-export const STAGES: readonly Stage[] = [platesStage, reliefStage, climateStage, erosionStage, finalClimateStage, waterStage];
+export const STAGES: readonly Stage[] = [platesStage, reliefStage, climateStage, erosionStage, finalClimateStage, waterStage, biomesStage];
 
 /**
  * Runs every stage on a new planet and reports events as it goes. Synchronous:

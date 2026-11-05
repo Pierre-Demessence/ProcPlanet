@@ -196,6 +196,6 @@ describe('erosion', () => {
   it('runs the climate again on the eroded ground', () => {
     const { events } = reliefAndEroded(3);
     const stages = events.filter(event => event.type === 'stage-start');
-    expect(stages.map(event => event.label)).toEqual(['Plates', 'Relief', 'Climate', 'Erosion', 'Final climate', 'Water']);
+    expect(stages.map(event => event.label)).toEqual(['Plates', 'Relief', 'Climate', 'Erosion', 'Final climate', 'Water', 'Biomes']);
   });
 });

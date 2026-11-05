@@ -3,6 +3,31 @@
 // no meaning rests on colour alone.
 
 import {
+  BIOME_ALPINE,
+  BIOME_BARE_ROCK,
+  BIOME_BOREAL_FOREST,
+  BIOME_COLD_DESERT,
+  BIOME_DRY_SHRUBLAND,
+  BIOME_HOT_DESERT,
+  BIOME_ICE,
+  BIOME_LAKE,
+  BIOME_MANGROVE,
+  BIOME_MARSH,
+  BIOME_MEDITERRANEAN,
+  BIOME_NONE,
+  BIOME_OCEAN,
+  BIOME_SALT_FLAT,
+  BIOME_SAVANNA,
+  BIOME_SEA_ICE,
+  BIOME_TEMPERATE_FOREST,
+  BIOME_TEMPERATE_GRASSLAND,
+  BIOME_TEMPERATE_RAINFOREST,
+  BIOME_TROPICAL_DRY_FOREST,
+  BIOME_TROPICAL_RAINFOREST,
+  BIOME_TUNDRA,
+  BIOMES,
+} from '@/planet/biomes';
+import {
   BOUNDARY_COLLISION,
   BOUNDARY_ISLAND_ARC,
   BOUNDARY_RIDGE,
@@ -28,6 +53,36 @@ export const WATER_PALETTE = {
   river: 0x2A6FB5,
   saltFlat: 0xE9DEC6,
   seaIce: 0xC3DAE8,
+};
+
+/**
+ * Flat stylized colour of each biome in the biomes mode. The ocean entry is the colour of shallow
+ * water: the sea darkens towards the depths from it. Biomes are named in the legend and the hover
+ * readout, so no meaning rests on colour; the colours still differ in lightness where hues are close.
+ */
+export const BIOME_COLORS: Readonly<Record<number, number>> = {
+  [BIOME_NONE]: 0x808080,
+  [BIOME_OCEAN]: 0x3F8FC4,
+  [BIOME_SEA_ICE]: 0xC3DAE8,
+  [BIOME_LAKE]: 0x5FC4E0,
+  [BIOME_ICE]: 0xF4F7FA,
+  [BIOME_SALT_FLAT]: 0xE9DEC6,
+  [BIOME_TUNDRA]: 0xA7B39A,
+  [BIOME_BOREAL_FOREST]: 0x2F5D45,
+  [BIOME_TEMPERATE_FOREST]: 0x4E8F3F,
+  [BIOME_TEMPERATE_RAINFOREST]: 0x1F6B6B,
+  [BIOME_TEMPERATE_GRASSLAND]: 0xA6C25A,
+  [BIOME_MEDITERRANEAN]: 0x9C8A3E,
+  [BIOME_COLD_DESERT]: 0xB8B0A2,
+  [BIOME_HOT_DESERT]: 0xEBD08A,
+  [BIOME_DRY_SHRUBLAND]: 0xB08D4A,
+  [BIOME_SAVANNA]: 0xD4C250,
+  [BIOME_TROPICAL_DRY_FOREST]: 0x7A8F2E,
+  [BIOME_TROPICAL_RAINFOREST]: 0x0F7A3E,
+  [BIOME_MARSH]: 0x5E9A94,
+  [BIOME_MANGROVE]: 0x7B5C8E,
+  [BIOME_ALPINE]: 0xC2B8A0,
+  [BIOME_BARE_ROCK]: 0x6E6A66,
 };
 
 export interface RampStop {
@@ -215,7 +270,7 @@ function rampEntries(ramp: readonly RampStop[], labels: readonly string[]): Lege
   return ramp.map((stop, k) => ({ label: labels[k]!, swatch: rampSwatch(ramp, stop.value) }));
 }
 
-const LEGENDS: Readonly<Record<MapMode, Legend>> = {
+const LEGENDS: Readonly<Record<Exclude<MapMode, 'biomes'>, Legend>> = {
   drainage: {
     entries: [
       ...rampEntries(DRAINAGE_RAMP, DRAINAGE_LABELS),
@@ -272,8 +327,24 @@ const LEGENDS: Readonly<Record<MapMode, Legend>> = {
 
 const SEASONAL_MODES: readonly MapMode[] = ['precipitation', 'temperature', 'wind'];
 
-/** The legend of a map mode; the modes that follow the seasons say which one they show. */
-export function legendFor(mode: MapMode, season: Season = 'annual'): Legend {
+/** The biomes legend: every biome with its colour and a few words on what it is, and the river line. */
+function biomesLegend(colors: Readonly<Record<number, number>>): Legend {
+  return {
+    entries: [
+      ...BIOMES.map(biome => ({ label: `${biome.name}: ${biome.description}`, swatch: css(colors[biome.id] ?? BIOME_COLORS[BIOME_NONE]!) })),
+      { dash: [3], label: 'River (a wider line carries more water)' },
+    ],
+    title: 'Biomes',
+  };
+}
+
+/**
+ * The legend of a map mode; the modes that follow the seasons say which one they show. The biomes
+ * legend uses the given colours, which the look panel can change.
+ */
+export function legendFor(mode: MapMode, season: Season = 'annual', biomeColors: Readonly<Record<number, number>> = BIOME_COLORS): Legend {
+  if (mode === 'biomes')
+    return biomesLegend(biomeColors);
   const legend = LEGENDS[mode];
   return SEASONAL_MODES.includes(mode) ? { ...legend, title: `${legend.title}, ${SEASON_TITLES[season]}` } : legend;
 }

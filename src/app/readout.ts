@@ -1,6 +1,7 @@
 import type { CubeSphereGrid, Vec3 } from '@/planet/grid';
 import type { PlanetLayers } from '@/planet/planet-data';
 
+import { BIOME_NONE, biomeName } from '@/planet/biomes';
 import { directionToLatLon, FACE_NAMES } from '@/planet/grid';
 import { BOUNDARY_NONE, CRUST_CONTINENTAL, SURFACE_GLACIER, SURFACE_ICE_SHEET, SURFACE_NONE, SURFACE_SALT_FLAT, SURFACE_SEA_ICE, SURFACE_WETLAND, UNASSIGNED_PLATE } from '@/planet/planet-data';
 import { RIVER_MIN_DISCHARGE } from '@/planet/rivers';
@@ -8,6 +9,8 @@ import { BOUNDARY_STYLES } from '@/render/palettes';
 
 /** The layer values under a point, for the layers the planet has so far. */
 export interface ReadoutValues {
+  /** The biome id (`BIOME_*`). */
+  biome?: number;
   boundary?: number;
   crust?: number;
   /** Cubic metres per second leaving the cell downstream; 0 in the sea. */
@@ -55,6 +58,8 @@ export function readoutAt(grid: CubeSphereGrid, direction: Vec3, layers: Partial
   const values: ReadoutValues = {};
   if (layers.elevation)
     values.elevation = layers.elevation[cell];
+  if (layers.biome)
+    values.biome = layers.biome[cell];
   if (layers.drainageArea)
     values.drainageArea = layers.drainageArea[cell];
   if (layers.lake)
@@ -124,6 +129,8 @@ function formatValues(values: ReadoutValues): string[] {
     const metres = Math.round(values.elevation);
     parts.push(metres >= 0 ? `Elevation ${metres} m` : `Depth ${-metres} m`);
   }
+  if (values.biome !== undefined && values.biome !== BIOME_NONE)
+    parts.push(`Biome: ${biomeName(values.biome)}`);
   if (values.plate !== undefined && values.plate !== UNASSIGNED_PLATE)
     parts.push(`Plate ${values.plate}`);
   if (values.crust !== undefined)

@@ -39,6 +39,8 @@ export const SURFACE_SALT_FLAT = 5;
 
 /** The type of every per-cell layer. Stages add their layers here and to `LAYER_NAMES`. */
 export interface PlanetLayers {
+  /** Biome of the cell (`BIOME_*` in `biomes.ts`); `BIOME_NONE` until the biome stage has classified it. */
+  biome: Uint8Array;
   /** Boundary type of the cell (`BOUNDARY_*`); `BOUNDARY_NONE` away from plate boundaries. */
   boundary: Uint8Array;
   /** Distance in metres to the nearest plate boundary cell. */
@@ -121,6 +123,7 @@ export const LAYER_NAMES: readonly LayerName[] = [
   'runoff',
   'discharge',
   'surface',
+  'biome',
 ];
 
 /** A lake: a depression the water fills up to its spill height, `level`. */
@@ -154,6 +157,7 @@ export function createPlanetData(grid: CubeSphereGrid): PlanetData {
     grid,
     lakes: [],
     layers: {
+      biome: new Uint8Array(count),
       boundary: new Uint8Array(count),
       boundaryDistance: new Float32Array(count),
       crust: new Uint8Array(count),

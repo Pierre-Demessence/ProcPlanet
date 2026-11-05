@@ -3,11 +3,18 @@ import GUI from 'lil-gui';
 import type { PlanetSettings } from '@/planet/settings';
 import type { Lighting, MapMode, Season } from '@/render/globe';
 
+import { BIOMES } from '@/planet/biomes';
 import { SETTING_RANGES } from '@/planet/settings';
 import { LIGHTINGS, MAP_MODES, SEASONS } from '@/render/globe';
 
+import type { Look } from './look';
+
+import { LOOK_RANGES } from './look';
+
 export interface PanelState extends Pick<PlanetSettings, 'axialTilt' | 'continentFragmentation' | 'mountainHeight' | 'oceanCoverage' | 'plateCount' | 'rainfallFactor' | 'resolution' | 'seed' | 'temperatureOffset'> {
   lighting: Lighting;
+  /** How the planet is drawn: the biome colours and the look knobs. */
+  look: Look;
   mapMode: MapMode;
   /** How many times the land's real height it is drawn with (0 draws a plain sphere). */
   reliefExaggeration: number;
@@ -20,11 +27,18 @@ export interface PanelState extends Pick<PlanetSettings, 'axialTilt' | 'continen
 
 export interface PanelHandlers {
   onCopy: () => void;
+  onCopyLook: () => void;
+  /** Opens the development gallery with the current settings; left out where there is no gallery. */
+  onGallery?: () => void;
+  /** A look knob or a biome colour was edited. */
   onLighting: (lighting: Lighting) => void;
+  onLook: () => void;
   onMapMode: (mode: MapMode) => void;
   onPaste: () => void;
+  onPasteLook: () => void;
   onRandomize: () => void;
   onReliefExaggeration: (factor: number) => void;
+  onResetLook: () => void;
   onSeason: (season: Season) => void;
   /** A planet setting was edited: regenerate with it. */
   onSetting: (change: Partial<PlanetSettings>) => void;
@@ -49,6 +63,17 @@ export function createPanel(state: PanelState, handlers: PanelHandlers): Panel {
   gui.add(state, 'reliefExaggeration', 0, 50, 1).name('Relief exaggeration').onChange(handlers.onReliefExaggeration);
   gui.add(state, 'showStats').name('Stats').onChange(handlers.onShowStats);
 
+  const look = gui.addFolder('Look');
+  look.add(state.look, 'reliefShading', LOOK_RANGES.reliefShading.min, LOOK_RANGES.reliefShading.max, 0.5).name('Relief shading').onChange(handlers.onLook);
+  look.add(state.look, 'oceanDepth', LOOK_RANGES.oceanDepth.min, LOOK_RANGES.oceanDepth.max, 100).name('Ocean depth range (m)').onChange(handlers.onLook);
+  const colors = look.addFolder('Biome colours');
+  for (const biome of BIOMES)
+    colors.addColor(state.look.biomeColors, biome.name).name(biome.name).onChange(handlers.onLook);
+  colors.close();
+  look.add({ copy: handlers.onCopyLook }, 'copy').name('Copy look');
+  look.add({ paste: handlers.onPasteLook }, 'paste').name('Paste look');
+  look.add({ reset: handlers.onResetLook }, 'reset').name('Reset look');
+
   const generation = gui.addFolder('Generation');
   const seedRange = SETTING_RANGES.seed;
   const plateRange = SETTING_RANGES.plateCount;
@@ -71,6 +96,8 @@ export function createPanel(state: PanelState, handlers: PanelHandlers): Panel {
   generation.add(state, 'resolution', resolutions).name('Resolution (cells per face edge)').onChange((resolution: number) => handlers.onSetting({ resolution: Number(resolution) }));
   generation.add(state, 'watching').name('Watch generation').onChange(handlers.onWatching);
   generation.add({ copy: handlers.onCopy }, 'copy').name('Copy settings');
+  if (handlers.onGallery)
+    generation.add({ gallery: handlers.onGallery }, 'gallery').name('Open gallery (dev)');
   generation.add({ paste: handlers.onPaste }, 'paste').name('Paste settings');
 
   return {

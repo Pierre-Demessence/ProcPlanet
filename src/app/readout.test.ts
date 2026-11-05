@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PlanetLayers } from '@/planet/planet-data';
 
+import { BIOME_ICE, BIOME_TROPICAL_RAINFOREST } from '@/planet/biomes';
 import { CubeSphereGrid } from '@/planet/grid';
 import { BOUNDARY_ISLAND_ARC, SURFACE_GLACIER, SURFACE_SALT_FLAT, SURFACE_SEA_ICE, UNASSIGNED_PLATE } from '@/planet/planet-data';
 
@@ -147,5 +148,24 @@ describe('water in the readout (AC15)', () => {
     expect(formatReadout(grid, readoutAt(grid, here, { discharge }))).not.toContain('River');
     discharge[cell] = 1234;
     expect(formatReadout(grid, readoutAt(grid, here, { discharge, lake: new Uint32Array(count).fill(1) }))).not.toContain('River');
+  });
+});
+
+describe('biomes in the readout (AC11, AC15)', () => {
+  const count = grid.cellCount;
+  const here = { x: 0.3, y: 0.4, z: 0.8 };
+  const cell = grid.directionToCell(here);
+
+  it('names the biome of the cell in words', () => {
+    const biome = new Uint8Array(count);
+    biome[cell] = BIOME_TROPICAL_RAINFOREST;
+    expect(formatReadout(grid, readoutAt(grid, here, { biome }))).toContain('Biome: Tropical rainforest');
+    biome[cell] = BIOME_ICE;
+    expect(formatReadout(grid, readoutAt(grid, here, { biome }))).toContain('Biome: Ice sheet or glacier');
+  });
+
+  it('says nothing for a cell the biome stage has not reached', () => {
+    expect(formatReadout(grid, readoutAt(grid, here, { biome: new Uint8Array(count) }))).not.toContain('Biome');
+    expect(formatReadout(grid, readoutAt(grid, here, {}))).not.toContain('Biome');
   });
 });

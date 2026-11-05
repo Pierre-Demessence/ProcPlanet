@@ -145,6 +145,9 @@ body {
   bottom: 0.5rem;
   right: 0.5rem;
   max-width: 22rem;
+  max-height: calc(100% - 5rem);
+  overflow-y: auto;
+  pointer-events: auto;
   padding: 0.35rem 0.6rem;
   border-radius: 0.25rem;
   background: color-mix(in srgb, var(--color-bg) 80%, transparent);
