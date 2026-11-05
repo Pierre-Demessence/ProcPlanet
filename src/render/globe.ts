@@ -121,6 +121,7 @@ function createSharedUniforms(sun: Vector3, evenLight: Vector3) {
     exaggeration: uniform(0),
     mode: uniform(MODE_IDS.elevation),
     oceanDepth: uniform(5000),
+    radius: uniform(EARTH_RADIUS_M),
     relief: uniform(10),
     seasonDecember: uniform(0.5),
     seasonJune: uniform(0.5),
@@ -243,6 +244,11 @@ export class Globe {
    */
   setPlanetSeed(seed: number): void {
     this.planetSeed = seed;
+  }
+
+  /** The planet's radius in metres: the scene unit is one radius, so heights and slopes are scaled by it. */
+  setPlanetRadius(metres: number): void {
+    this.shared.radius.value = metres;
   }
 
   /** Shows or hides the planet, for the time before the first one is generated. */
@@ -626,7 +632,7 @@ function displacedPosition(data: DataTexture, resolution: number, shared: Shared
     const st = uv();
     // Level 0: a vertex shader has no screen derivatives to pick a level from.
     const height = texture(data, texelOf(float(resolution))(st.x, st.y)).level(float(0)).r;
-    const lift = height.max(0).mul(shared.exaggeration).div(EARTH_RADIUS_M);
+    const lift = height.max(0).mul(shared.exaggeration).div(shared.radius);
     const lifted = select(shared.mode.equal(MODE_IDS.elevation), lift, float(0));
     return positionGeometry.mul(float(1).add(lifted));
   })();
@@ -668,7 +674,7 @@ function faceColor(face: number, textures: FaceTextures, resolution: number, sha
     const g = dot(tangentT, tangentT);
     const det = e.mul(g).sub(f.mul(f));
     const gradient = tangentS.mul(g.mul(dhds).sub(f.mul(dhdt))).add(tangentT.mul(e.mul(dhdt).sub(f.mul(dhds)))).div(det);
-    const slope = gradient.div(EARTH_RADIUS_M).mul(shared.relief);
+    const slope = gradient.div(shared.radius).mul(shared.relief);
     const tilted = normalize(normal.sub(slope));
 
     const isElevation = shared.mode.equal(MODE_IDS.elevation);

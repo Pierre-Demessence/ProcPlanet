@@ -35,7 +35,7 @@ Docs map:
 - [docs/generation.md](docs/generation.md): how each generation stage works, as built.
 - [docs/decisions.md](docs/decisions.md): why the architecture is what it is.
 - [docs/backlog.md](docs/backlog.md): everything not done.
-- [docs/research/](docs/research/): `planet-generation.md` (the M1 recipe) and `zoom-and-detail.md` (M2 and M3), until decided and deleted.
+- [docs/research/](docs/research/): `zoom-and-detail.md` (M2 and M3), until decided and deleted.
 
 ## Invariants
 

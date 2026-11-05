@@ -300,6 +300,7 @@ export async function mountApp(container: HTMLElement, options: AppOptions = {})
       shown = {};
     }
     globe.setPlanetSeed(planet.seed);
+    globe.setPlanetRadius(planet.radius);
     shown = { ...shown, ...layers };
     globe.setLayers(layers);
     globe.setVisible(true);

@@ -1,6 +1,6 @@
 # Zoom and detail
 
-How ProcPlanet reveals detail when zooming in, computing only what is on screen, from the whole planet down to the ground on an Earth-sized planet: the M2 Zoom and M3 Ground milestones of [../roadmap.md](../roadmap.md), plus the life-at-real-speed idea (B1 in [../backlog.md](../backlog.md)). The planet-wide data it refines comes from [planet-generation.md](planet-generation.md).
+How ProcPlanet reveals detail when zooming in, computing only what is on screen, from the whole planet down to the ground on an Earth-sized planet: the M2 Zoom and M3 Ground milestones of [../roadmap.md](../roadmap.md), plus the life-at-real-speed idea (B1 in [../backlog.md](../backlog.md)). The planet-wide data it refines is built as described in [../generation.md](../generation.md).
 
 ## Tiles on a ball
 
@@ -101,7 +101,7 @@ What could break O5:
 
 ## What M1 must provide
 
-The data O5 reads, per cell of the M1 grid or per river and lake, so M1.6 and M1.7 build it the first time. Items marked *change* are what this research adds to M1.6, M1.7 and AC9 of [../plans/globe.md](../plans/globe.md) and to the recipe in [planet-generation.md](planet-generation.md).
+The data O5 reads, per cell of the M1 grid or per river and lake, so M1.6 and M1.7 build it the first time. Items marked *change* are what this research adds to M1.6, M1.7 and AC9 of [../plans/globe.md](../plans/globe.md).
 
 - **Receiver per land cell**, one of its four edge neighbours, or no receiver for ocean and for lake surfaces drained through their outlet (*change*: edge-only, so every crossing has an owning edge; see "Diagonal flow" above).
 - **Strict descent**: after the final fill, `elevation[receiver] < elevation[cell]` for every land cell outside a lake; lake cells sit at their lake's level and drain by the lake's outlet (*change*: strictly lower, never equal; the fill uses an epsilon gradient and runs after thermal smoothing, as the last step of the erosion stage, so no later smoothing reverses a slope).

@@ -1,6 +1,6 @@
 # M1 Globe
 
-Status: M1.8 done and committed; next open item M1.9 Tuned defaults.
+Status: M1.9 done except its tuning checkbox, which waits for Pierre (tune in the panel, paste the settings JSON); no item after it.
 
 ## Goal
 
@@ -27,7 +27,7 @@ Turn a seed into a believable Earth-like planet within a few seconds and show it
 
 ## Design
 
-Generation follows [../research/planet-generation.md](../research/planet-generation.md) with its recommended options: cube-sphere grid (O1), static plates (O4), heuristic two-season climate (O6), stream-power erosion with uplift plus thermal smoothing and Priority-Flood (O8, O10), Whittaker-style biomes (O12). Stage order: plates, relief, climate (first pass), erosion, climate (final), water, biomes.
+Generation follows the research recipe `docs/research/planet-generation.md` (deleted in M1.9; `git log --all -- docs/research/planet-generation.md` finds it) with its recommended options: cube-sphere grid (O1), static plates (O4), heuristic two-season climate (O6), stream-power erosion with uplift plus thermal smoothing and Priority-Flood (O8, O10), Whittaker-style biomes (O12). Stage order: plates, relief, climate (first pass), erosion, climate (final), water, biomes.
 
 - **`src/planet/`, the generator**: pure TypeScript over typed arrays; never imports the DOM or three.js, only `@pierre/ecs` RNG and noise; runs in the worker and in unit tests.
   - `grid.ts`: cube-sphere grid with the equal-angle projection, N×N cells per face (N = 256 by default, 512 as an option, 32 to 64 in tests): cell to unit vector and back, 4- and 8-neighbours across face edges, cell area, bilinear sampling at any direction.
@@ -172,6 +172,9 @@ Generation follows [../research/planet-generation.md](../research/planet-generat
 ### M1.9 Tuned defaults
 
 - [ ] Pierre tunes settings, palette and watching pace in the panel and pastes the copied JSON; it becomes the defaults. Final pass over every acceptance criterion; README feature list.
-- [ ] Delete `docs/research/planet-generation.md`, moving its open questions to the backlog.
+- [x] Delete `docs/research/planet-generation.md`, moving its open questions to the backlog.
 - Visible after: the tuned defaults.
 - Needs you: tune in the panel and paste the settings JSON (stops the run).
+- Done in the run, without Pierre: the final pass over the acceptance criteria (lint, `tsc -b`, `npm test` on both browser backends, `npm run test:coverage` at 99% of lines, build all pass); the README feature list; the research doc `planet-generation.md` deleted, its still-open questions Q2 and Q5 now B18 and B19 (Q1, Q3 and Q4 were answered by M1.2 to M1.7), its links in `AGENTS.md`, `docs/generation.md` and `docs/research/zoom-and-detail.md` repointed. Left for Pierre: the tuning checkbox above (settings, palette, watching pace; backlog B12, B14, B15, B16 wait for it).
+- Decided during the run: the planet radius setting is kept and wired into the renderer (`Globe.setPlanetRadius`, a `radius` uniform replacing `EARTH_RADIUS_M` in the relief lift and the shading slope), not dropped; it has no panel field, it is set through the URL key `radius` or pasted JSON. Why: B8 (ProcUniverse planets) and the M2 and M3 zoom need other sizes, and the wiring is three lines. Alternative: drop the setting. Change: `settings.ts` and `globe.ts`. This closes B11.
+- Decided during the run: the research doc is deleted now, before the tuning, because the item lists it as a separate step and its recommended options are all built; the reasoning that matters is in `docs/decisions.md` and `docs/generation.md`, the rest stays in git history. Alternative: delete it after the tuning. Change: restore it from git.

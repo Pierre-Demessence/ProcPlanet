@@ -1,6 +1,6 @@
 # Generation
 
-How the generator in `src/planet/` builds a planet. The reasoning behind the choices and the options not taken are in [research/planet-generation.md](research/planet-generation.md); this doc describes what the code does.
+How the generator in `src/planet/` builds a planet. The reasoning behind the architecture is in [decisions.md](decisions.md); this doc describes what the code does.
 
 A run is a list of stages, each reading the layers before it and writing its own (`pipeline.ts`). Each stage draws from its own random stream, seeded by hashing the planet seed with the stage name, so tuning one stage never reshuffles another. Distances are in metres along the surface, speeds in centimetres per year, heights in metres.
 

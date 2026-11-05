@@ -199,6 +199,7 @@ export async function mountGallery(container: HTMLElement, options: GalleryOptio
     const globe = new Globe(sharedGrid);
     globe.setBackground(background);
     globe.setPlanetSeed(seed);
+    globe.setPlanetRadius(params.settings.radius);
     tiles.push({ canvas, caption, ctx, drawnVersion: 0, globe, hash: '', ready: false, seed });
   }
 

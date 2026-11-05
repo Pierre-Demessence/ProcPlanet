@@ -1,6 +1,6 @@
 # Backlog
 
-Next ID: B18
+Next ID: B20
 
 Everything not done yet. One line per item, with a `B<n>` ID that is never
 renumbered or reused, and a pointer (file plus function or component name, not
@@ -10,8 +10,6 @@ completes it, and bump `Next ID:` when adding one.
 ## Bugs
 
 ## Tech debt
-
-- B11 The planet radius setting (`radius` in `src/planet/settings.ts`, URL key `radius`) is stored and clamped and the generator's distances use it, but the renderer still uses `EARTH_RADIUS_M`. Wire it in, or drop the setting, in M1.9's final pass.
 
 ## Ideas
 
@@ -32,4 +30,6 @@ completes it, and bump `Next ID:` when adding one.
 ## Questions
 
 - B9 Where the project goes after M3: a god game, a world to watch, exploration. It decides whether player changes must be stored and how life is simulated.
+- B18 Whether two seasons (the solstices, `src/planet/stages/climate.ts`) are enough, or monsoons and Köppen-style climates need four or twelve months; judge it on the climate modes and biomes of several seeds.
+- B19 Whether static plates give natural continent outlines, or time-stepped tectonics is needed (see D5 in `docs/decisions.md` and B5); judge it on the plates and elevation modes of several seeds.
 - B10 Which hardware the frame-rate budgets target: the dev machine, a mid-range laptop, phones.

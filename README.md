@@ -6,6 +6,15 @@ The look is stylized, in the spirit of RimWorld's world map, and the generator i
 
 Milestones are in [docs/roadmap.md](docs/roadmap.md): the globe (M1), zooming into tiles (M2), and the ground (M3).
 
+## Features
+
+- A planet from a seed and its settings (ocean coverage, plate count, continent fragmentation, mountain height, temperature offset, rainfall factor, axial tilt, resolution; the radius through the URL or pasted JSON), generated in a worker in a few seconds at the default resolution.
+- Generation in stages that can be watched live: plates, relief, climate, erosion, final climate, water, biomes.
+- Map modes: biomes (the default look), elevation, plates, temperature, precipitation, wind and drainage, each with a legend and a hover readout; June, December or yearly climate.
+- Rivers, lakes, ice sheets, glaciers, sea ice, wetlands and salt flats on the globe.
+- Sun or even lighting, optional relief exaggeration, and look knobs (relief shading, ocean depth, biome colours) in the panel.
+- Seed and changed settings in the URL, copy and paste of settings as JSON, a WebGL2 fallback.
+
 ## Getting started
 
 ```sh
